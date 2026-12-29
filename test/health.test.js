@@ -50,6 +50,13 @@ test('health server serves /healthz, /readyz (200/503), 404, and 405', async (t)
     assert.strictEqual(throwBody.status, 'not_ready');
     assert.strictEqual(throwBody.reason, 'Readiness check failed');
 
+    const metricsRes = await fetch(`${base}/metrics`);
+    assert.strictEqual(metricsRes.status, 200);
+    assert.match(metricsRes.headers.get('content-type') || '', /text\/plain/);
+    const metricsText = await metricsRes.text();
+    assert.match(metricsText, /process_uptime_seconds/);
+    assert.match(metricsText, /data_http_probe_requests_total\{path="\/healthz",status="200"\} /);
+
     const notFound = await fetch(`${base}/unknown`);
     assert.strictEqual(notFound.status, 404);
 

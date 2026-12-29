@@ -20,16 +20,18 @@ sudo systemctl restart bot-data.service
 
 If startup exits immediately with code `1`, inspect the log for `Missing required environment variables` (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `SLACK_BOT_USER_NAME`, and `GEMINI_API_KEY` when `CHAT_BACKEND=gemini`).
 
-## 2. Health & Readiness Probes
+## 2. Health, Readiness & Prometheus Metrics
 
-When `HEALTH_PORT` is set (for example `HEALTH_PORT=8080`), the bot exposes lightweight HTTP probes via `lib/health.js`:
+When `HEALTH_PORT` is set (for example `HEALTH_PORT=8080`), the bot exposes lightweight HTTP endpoints via `lib/health.js` and `lib/metrics.js`:
 
 - `GET /healthz` — Liveness probe. Returns `200 OK` with `{ "status": "ok", "service": "data-slackbot", "uptimeSeconds": ... }`.
 - `GET /readyz` — Readiness probe. Checks that the Bolt app is started and `convoStore` is reachable; returns `200 OK` (`{ "status": "ready" }`) or `503 Service Unavailable` (`{ "status": "not_ready", "reason": "..." }`).
+- `GET /metrics` — Prometheus text exposition (`0.0.4`) with `data_chat_turns_total`, `data_chat_duration_seconds`, `data_circuit_breaker_trips_total`, `data_retries_total`, `data_http_probe_requests_total`, `process_uptime_seconds`, and `process_resident_memory_bytes`.
 
 ```bash
 curl -fsS http://127.0.0.1:${HEALTH_PORT:-8080}/healthz
 curl -fsS http://127.0.0.1:${HEALTH_PORT:-8080}/readyz
+curl -fsS http://127.0.0.1:${HEALTH_PORT:-8080}/metrics
 ```
 
 ## 3. Slack App Manifest & Scope Updates
@@ -91,6 +93,7 @@ If the self-hosted Ollama host is unreachable and `GEMINI_API_KEY` is configured
 Structured JSON logs are controlled by `LOG_LEVEL` (`fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`).
 
 - Temporarily set `LOG_LEVEL=debug` in `.env` and restart `bot-data.service` to diagnose issues, then return to `LOG_LEVEL=info`.
+- Every Slack message, mention, and slash-command turn runs inside a correlated `traceId` / `spanId` context (`lib/trace.js`) automatically injected into every `pino` JSON log line; filter logs for one turn via `jq 'select(.traceId == "<id>")'`.
 - `lib/logger.js` automatically redacts sensitive fields (`token`, `apiKey`, `password`, `authorization`, `cookie`) and scrubs Slack tokens (`xox*`/`xapp-*`), Gemini API keys (`AIza*`), Bearer tokens, and URL credentials from messages and error stacks.
 
 ## 7. Pre-Deploy Verification
