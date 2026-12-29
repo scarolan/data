@@ -136,9 +136,9 @@ Slash command example (image generation):
 /image An image of Lt. Commander Data and his cat
 ```
 
-### 5. Deploy to production
+### 5. Deploy & Operate
 
-You'll need a Linux server, container, or application platform that supports nodejs to keep the bot running. Slack has a tutorial for getting an app running on the Glitch platform: https://api.slack.com/tutorials/hello-world-bolt
+You'll need a Linux server, container, or application platform that supports Node.js 22+ to keep the bot running. See `docs/runbooks.md` for `systemd` service management, `/healthz` & `/readyz` probes (`HEALTH_PORT`), Slack manifest re-syncs, Redis recovery, and LLM failover runbooks.
 
 ## Image Generation
 
@@ -170,5 +170,6 @@ When using the `/image` slash command:
 | REDIS_URL           | No       | Custom Redis URL (default: `redis://localhost:6379`)        |
 | MEMORY_TTL_HOURS    | No       | Conversation memory lifetime in hours (default: 24)         |
 | LOG_LEVEL           | No       | Structured JSON log level via `pino` (default: `info`)      |
+| HEALTH_PORT         | No       | Optional HTTP port for `/healthz` and `/readyz` probes      |
 
 See `.env.example` for a copy-pasteable template.

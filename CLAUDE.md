@@ -20,6 +20,8 @@ npm run lint:fix      # Auto-fix linting issues
 npm run format        # Format with Prettier
 npm run typecheck     # Run TypeScript static type checks (tsc --noEmit)
 npm run check:dead-code # Detect unused files, exports, and dependencies (knip)
+npm run check:duplicates # Check for copy-paste code duplication (jscpd)
+npm run check:agents-md  # Validate AGENTS.md file paths, scripts, and exports
 ```
 
 ## Architecture
