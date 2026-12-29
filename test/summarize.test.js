@@ -7,23 +7,39 @@ import {
   NOTHING_TO_SUMMARIZE_TEXT,
 } from '../lib/summarize.js';
 
+/** @typedef {import('../lib/types.js').ChatMessage} ChatMessage */
+/** @typedef {import('../lib/types.js').DeltaHandler} DeltaHandler */
+/** @typedef {import('../lib/types.js').SlackThreadMessage} SlackThreadMessage */
+/** @typedef {import('../lib/types.js').SlackUserInfo} SlackUserInfo */
+
 // Fake Slack WebClient covering the two methods summarizeThread touches.
+/**
+ * @param {{
+ *   messages?: SlackThreadMessage[],
+ *   hasMore?: boolean,
+ *   users?: Record<string, SlackUserInfo>,
+ *   usersInfoThrows?: boolean,
+ * }} [options]
+ */
 function makeFakeSlackClient({
   messages = [],
   hasMore = false,
   users = {},
   usersInfoThrows = false,
-}) {
+} = {}) {
+  /** @type {{ replies: Array<{ channel: string, ts: string, limit?: number }>, usersInfo: Array<{ user: string }> }} */
   const calls = { replies: [], usersInfo: [] };
   return {
     calls,
     conversations: {
+      /** @param {{ channel: string, ts: string, limit?: number }} args */
       async replies(args) {
         calls.replies.push(args);
         return { messages, has_more: hasMore };
       },
     },
     users: {
+      /** @param {{ user: string }} args */
       async info(args) {
         calls.usersInfo.push(args);
         if (usersInfoThrows) throw new Error('user_not_found');
@@ -36,13 +52,16 @@ function makeFakeSlackClient({
 }
 
 function makeFakeChat({ reply = 'A concise briefing.' } = {}) {
+  /** @type {Array<{ via: 'chat' | 'chatStream', messages: ChatMessage[] }>} */
   const calls = [];
   return {
     calls,
+    /** @param {{ messages: ChatMessage[] }} params */
     async chat({ messages }) {
       calls.push({ via: 'chat', messages });
       return { text: reply };
     },
+    /** @param {{ messages: ChatMessage[], onDelta: DeltaHandler }} params */
     async chatStream({ messages, onDelta }) {
       calls.push({ via: 'chatStream', messages });
       await onDelta(reply.slice(0, 4));
@@ -52,6 +71,7 @@ function makeFakeChat({ reply = 'A concise briefing.' } = {}) {
   };
 }
 
+/** @type {SlackThreadMessage[]} */
 const THREAD = [
   { ts: '1.0', user: 'U1', text: 'we need to pick a database' },
   { ts: '2.0', user: 'U2', text: 'I vote postgres, <@U1> agreed earlier' },
@@ -59,6 +79,7 @@ const THREAD = [
   { ts: '9.9', user: 'U1', text: '<@UBOT> summarize this thread' }, // the trigger
 ];
 
+/** @type {Record<string, SlackUserInfo>} */
 const USERS = {
   U1: { profile: { display_name: 'geordi' }, real_name: 'Geordi La Forge' },
   U2: { profile: { display_name: '' }, real_name: 'Will Riker' },
@@ -96,6 +117,7 @@ test('summarizeThread builds a name-resolved transcript and returns the summary'
 test('summarizeThread streams the summary when onDelta is provided', async () => {
   const client = makeFakeSlackClient({ messages: THREAD, users: USERS });
   const chat = makeFakeChat({ reply: 'Postgres won.' });
+  /** @type {string[]} */
   const deltas = [];
 
   const result = await summarizeThread({

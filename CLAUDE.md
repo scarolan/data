@@ -11,10 +11,13 @@ The chat layer talks to each provider's native SDK — no OpenAI chat/completion
 ```bash
 npm install      # Install dependencies
 npm start        # Run the bot
-npm test         # Run tests (node --test)
-npm run lint     # Check code style
-npm run lint:fix # Auto-fix linting issues
-npm run format   # Format with Prettier
+npm test              # Run tests (node --test)
+npm run test:coverage # Run tests with line/branch/function coverage gates
+npm run lint          # Check code style and complexity/size rules
+npm run lint:fix      # Auto-fix linting issues
+npm run format        # Format with Prettier
+npm run typecheck     # Run TypeScript static type checks (tsc --noEmit)
+npm run check:dead-code # Detect unused files, exports, and dependencies (knip)
 ```
 
 ## Architecture

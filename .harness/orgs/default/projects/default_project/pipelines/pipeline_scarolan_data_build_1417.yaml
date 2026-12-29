@@ -30,6 +30,20 @@ pipeline:
               image: node:22-alpine
             shell: sh
             script: npm run lint
+        - name: Type Check
+          id: typecheck
+          run:
+            container:
+              image: node:22-alpine
+            shell: sh
+            script: npm run typecheck
+        - name: Dead Code Check
+          id: dead_code
+          run:
+            container:
+              image: node:22-alpine
+            shell: sh
+            script: npm run check:dead-code
         - name: Run Tests
           id: run_tests
           run-test:
@@ -38,7 +52,7 @@ pipeline:
             shell: sh
             script: |-
               mkdir -p .harness/reports
-              node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.harness/reports/junit.xml
+              node --test --experimental-test-coverage --test-coverage-exclude="test/**" --test-coverage-lines=90 --test-coverage-branches=85 --test-coverage-functions=90 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.harness/reports/junit.xml
             intelligence:
               disabled: true
             report:
@@ -46,4 +60,4 @@ pipeline:
               paths:
                 - .harness/reports/junit.xml
   tags:
-    onboarding: "true"
+    onboarding: 'true'

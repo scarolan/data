@@ -56,8 +56,8 @@ test('buildDancePartyMessage picks 10-12 emoji using injected rng', () => {
 
   // rng → 0.999 → count is floor(0.999*3)+10 = 12, all from the last index.
   const high = () => 0.999;
-  const high_result = buildDancePartyMessage(high);
-  assert.strictEqual(high_result, DANCE_PARTY_EMOJI[DANCE_PARTY_EMOJI.length - 1].repeat(12));
+  const highResult = buildDancePartyMessage(high);
+  assert.strictEqual(highResult, DANCE_PARTY_EMOJI[DANCE_PARTY_EMOJI.length - 1].repeat(12));
 });
 
 test('isTikTok and isRickroll match their trigger phrases', () => {
@@ -182,7 +182,9 @@ test('formatDadJoke appends the punchline emoji and respects rng for zinger', ()
 });
 
 test('fetchDadJoke uses the injected fetch and returns the joke text', async () => {
+  /** @type {Array<{ url: string, opts?: { headers?: Record<string, string> } }>} */
   const calls = [];
+  /** @type {import('../lib/types.js').FetchLike} */
   const fakeFetch = async (url, opts) => {
     calls.push({ url, opts });
     return { text: async () => 'a fake dad joke' };
@@ -191,5 +193,5 @@ test('fetchDadJoke uses the injected fetch and returns the joke text', async () 
   assert.strictEqual(joke, 'a fake dad joke');
   assert.strictEqual(calls.length, 1);
   assert.match(calls[0].url, /icanhazdadjoke/);
-  assert.strictEqual(calls[0].opts.headers.Accept, 'text/plain');
+  assert.strictEqual(calls[0].opts?.headers?.Accept, 'text/plain');
 });

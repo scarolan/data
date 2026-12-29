@@ -38,6 +38,21 @@ import {
   THREAD_SUMMARY_GUIDANCE,
 } from './lib/responses.js';
 
+/** @typedef {import('./lib/types.js').AppDeps} AppDeps */
+/** @typedef {import('./lib/types.js').CommandHandlerArgs} CommandHandlerArgs */
+/** @typedef {import('./lib/types.js').HandledReply} HandledReply */
+/** @typedef {import('./lib/types.js').ImageAttachment} ImageAttachment */
+/** @typedef {import('./lib/types.js').IncomingSlackMessage} IncomingSlackMessage */
+/** @typedef {import('./lib/types.js').MessageHandlerArgs} MessageHandlerArgs */
+/** @typedef {import('./lib/types.js').SayFn} SayFn */
+/** @typedef {import('./lib/types.js').SayPayload} SayPayload */
+/** @typedef {import('./lib/types.js').SlackAppLike} SlackAppLike */
+/** @typedef {import('./lib/types.js').SlackContext} SlackContext */
+/** @typedef {import('./lib/types.js').SlackStreamer} SlackStreamer */
+/** @typedef {import('./lib/types.js').SlackSummaryClient} SlackSummaryClient */
+/** @typedef {import('./lib/types.js').StreamFactory} StreamFactory */
+/** @typedef {import('./lib/types.js').StreamSink} StreamSink */
+
 export { generateImage, handleMessage };
 
 const THINKING_REACTION = 'brain';
@@ -48,25 +63,45 @@ const THINKING_REACTION = 'brain';
 // rate-limit Tier 4 (100+/min), so even a long reply stays comfortably inside.
 const STREAM_BUFFER_SIZE = 64;
 
+/**
+ * @param {unknown} err
+ * @returns {string}
+ */
+function errorMessage(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
 // Add a :brain: reaction to the user's message to signal Data is processing.
 // Returns true if the reaction landed (so caller can remove it on reply).
+/**
+ * @param {SlackAppLike} app
+ * @param {string | undefined} channel
+ * @param {string | undefined} ts
+ * @returns {Promise<boolean>}
+ */
 async function addThinkingReaction(app, channel, ts) {
   if (!channel || !ts) return false;
   try {
     await app.client.reactions.add({ channel, timestamp: ts, name: THINKING_REACTION });
     return true;
   } catch (err) {
-    console.warn('Failed to add thinking reaction:', err && err.message ? err.message : err);
+    console.warn('Failed to add thinking reaction:', errorMessage(err));
     return false;
   }
 }
 
+/**
+ * @param {SlackAppLike} app
+ * @param {string | undefined} channel
+ * @param {string | undefined} ts
+ * @returns {Promise<void>}
+ */
 async function removeThinkingReaction(app, channel, ts) {
   if (!channel || !ts) return;
   try {
     await app.client.reactions.remove({ channel, timestamp: ts, name: THINKING_REACTION });
   } catch (err) {
-    console.warn('Failed to remove thinking reaction:', err && err.message ? err.message : err);
+    console.warn('Failed to remove thinking reaction:', errorMessage(err));
   }
 }
 
@@ -75,18 +110,27 @@ const VISION_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 // Pull any image attachments off a Slack message, fetch them with the bot
 // token, return `[{ mimeType, data: base64 }]` for the chat layer. Anything
 // non-image or that fails to fetch is logged and skipped.
+/**
+ * @param {IncomingSlackMessage} message
+ * @param {string | undefined} botToken
+ * @returns {Promise<ImageAttachment[]>}
+ */
 async function extractMessageImages(message, botToken) {
   if (!message.files?.length) return [];
   const allFiles = message.files;
-  const imageFiles = allFiles.filter((f) => VISION_MIME_TYPES.includes(f.mimetype));
+  const imageFiles = allFiles.filter(
+    (f) => typeof f.mimetype === 'string' && VISION_MIME_TYPES.includes(f.mimetype)
+  );
   if (allFiles.length && !imageFiles.length) {
     console.log(
       `Message has ${allFiles.length} attachment(s) but none are supported image types:`,
       allFiles.map((f) => f.mimetype).join(', ')
     );
   }
+  /** @type {ImageAttachment[]} */
   const out = [];
   for (const file of imageFiles) {
+    if (!file.url_private || !file.mimetype) continue;
     try {
       const res = await fetch(file.url_private, {
         headers: { Authorization: `Bearer ${botToken}` },
@@ -103,7 +147,7 @@ async function extractMessageImages(message, botToken) {
         }`
       );
     } catch (err) {
-      console.warn(`Slack file fetch ${file.id} failed:`, err.message);
+      console.warn(`Slack file fetch ${file.id} failed:`, errorMessage(err));
     }
   }
   return out;
@@ -116,7 +160,12 @@ async function extractMessageImages(message, botToken) {
 // caller to fall back to a plain say(). The streamer is only created on the
 // first delta, so a turn that errors out before producing text never opens a
 // stream.
+/**
+ * @param {StreamFactory} createStreamer
+ * @returns {StreamSink}
+ */
 export function makeStreamSink(createStreamer) {
+  /** @type {SlackStreamer | null} */
   let streamer = null;
   let broken = false;
   let receivedAny = false;
@@ -126,6 +175,9 @@ export function makeStreamSink(createStreamer) {
     get active() {
       return receivedAny;
     },
+    /**
+     * @param {string} delta
+     */
     async push(delta) {
       receivedAny = true;
       if (broken) return;
@@ -134,25 +186,26 @@ export function makeStreamSink(createStreamer) {
         await streamer.append({ markdown_text: delta });
       } catch (err) {
         broken = true;
-        console.warn(
-          'Streaming append failed; falling back to a plain reply:',
-          err?.message || err
-        );
+        console.warn('Streaming append failed; falling back to a plain reply:', errorMessage(err));
       }
     },
     // Finalize the stream; `trailer` (optional) is appended before stopping —
     // used to tack an apology onto a partially-streamed reply. Returns true if
     // a Slack message ended up posted via the stream, false if the caller
     // should deliver the reply with say() instead.
+    /**
+     * @param {string} [trailer]
+     */
     async finish(trailer) {
       if (!streamer) return false;
-      const visible = () => streamer.ts !== undefined;
+      const activeStreamer = streamer;
+      const visible = () => activeStreamer.ts !== undefined;
       if (broken && !visible()) return false;
       try {
-        await streamer.stop(trailer ? { markdown_text: trailer } : undefined);
+        await activeStreamer.stop(trailer ? { markdown_text: trailer } : undefined);
         return true;
       } catch (err) {
-        console.warn('Streaming stop failed:', err?.message || err);
+        console.warn('Streaming stop failed:', errorMessage(err));
         return visible();
       }
     },
@@ -166,6 +219,16 @@ export function makeStreamSink(createStreamer) {
 // in-thread for mentions), the optional `streamFactory` (a () => ChatStreamer
 // used to stream the reply into Slack as it generates), and the error-log
 // label, so all three are injected.
+/**
+ * @param {{
+ *   message: IncomingSlackMessage,
+ *   say: SayFn,
+ *   deps: Pick<AppDeps, 'app' | 'chat' | 'convoStore' | 'botToken'>,
+ *   errorLabel: string,
+ *   streamFactory?: StreamFactory | null,
+ * }} params
+ * @returns {Promise<void>}
+ */
 export async function runChatTurn({ message, say, deps, errorLabel, streamFactory }) {
   const { app, chat, convoStore, botToken } = deps;
 
@@ -199,6 +262,17 @@ export async function runChatTurn({ message, say, deps, errorLabel, streamFactor
 // Shared "summarize this thread" turn for the @-mention handler and the bare
 // DM/MPIM form. Wraps summarizeThread with the same reaction + stream-or-say
 // delivery UX as a chat turn. `say` must already target the thread.
+/**
+ * @param {{
+ *   message: IncomingSlackMessage,
+ *   deps: Pick<AppDeps, 'app' | 'chat' | 'botName'>,
+ *   client: SlackSummaryClient,
+ *   context: SlackContext,
+ *   say: SayFn,
+ *   streamFactory?: StreamFactory | null,
+ * }} params
+ * @returns {Promise<void>}
+ */
 export async function runThreadSummary({ message, deps, client, context, say, streamFactory }) {
   const { app, chat, botName } = deps;
   const reacted = await addThinkingReaction(app, message.channel, message.ts);
@@ -207,8 +281,8 @@ export async function runThreadSummary({ message, deps, client, context, say, st
     const result = await summarizeThread({
       client,
       chat,
-      channel: message.channel,
-      threadTs: message.thread_ts || message.ts,
+      channel: message.channel || '',
+      threadTs: message.thread_ts || message.ts || '',
       triggerTs: message.ts,
       botUserId: context.botUserId,
       botName,
@@ -228,6 +302,10 @@ export async function runThreadSummary({ message, deps, client, context, say, st
 // (error/empty mid-stream) the stream never saw, so a partial message still
 // ends coherently. Otherwise (or if the stream never became visible) fall back
 // to a plain say().
+/**
+ * @param {{ sink: StreamSink | null, result: HandledReply, say: SayFn }} params
+ * @returns {Promise<void>}
+ */
 async function deliverReply({ sink, result, say }) {
   let posted = false;
   if (sink && sink.active) {
@@ -236,310 +314,383 @@ async function deliverReply({ sink, result, say }) {
   if (!posted) await say(result.text);
 }
 
+/**
+ * @param {IncomingSlackMessage} message
+ * @returns {boolean}
+ */
+function isSummaryTrigger(message) {
+  return Boolean(
+    isThreadSummaryRequest(message.text) ||
+    (message.thread_ts && isBareSummaryRequest(message.text))
+  );
+}
+
+/**
+ * @param {{
+ *   deps: AppDeps,
+ *   client: SlackSummaryClient,
+ *   context: SlackContext,
+ *   channel: string | undefined,
+ *   threadTs: string | undefined,
+ * }} params
+ * @returns {StreamFactory | null}
+ */
+function makeDmStreamFactory({ deps, client, context, channel, threadTs }) {
+  const chatStream = client.chatStream;
+  if (!deps.streamReplies || !chatStream || !channel) return null;
+  return () =>
+    chatStream.call(client, {
+      channel,
+      thread_ts: threadTs,
+      recipient_team_id: context.teamId ?? context.enterpriseId,
+      recipient_user_id: context.userId,
+      buffer_size: STREAM_BUFFER_SIZE,
+    });
+}
+
+/**
+ * Handle channel-wide canned trigger phrases. Returns true if a trigger matched.
+ * @param {{
+ *   message: IncomingSlackMessage,
+ *   say: SayFn,
+ *   app: SlackAppLike,
+ *   botToken: string | undefined,
+ * }} params
+ * @returns {Promise<boolean>}
+ */
+async function handleCannedTrigger({ message, say, app, botToken }) {
+  if (isLoveYou(message.text)) {
+    await say('I know.');
+    return true;
+  }
+
+  if (isPodBayDoor(message.text)) {
+    // This branch makes a live users.info call — the only canned response
+    // that does I/O. Guard it so a transient Slack API failure can't take
+    // down the handler with an unhandled rejection; fall back to HAL's
+    // canonical "Dave" so the gag still lands.
+    let displayName = 'Dave';
+    try {
+      if (app.client.users && message.user) {
+        const userInfo = await app.client.users.info({ token: botToken, user: message.user });
+        displayName =
+          userInfo.user?.profile?.display_name || userInfo.user?.real_name || displayName;
+      }
+    } catch (err) {
+      console.warn('pod bay: users.info failed, using fallback name:', errorMessage(err));
+    }
+    await say(formatPodBayResponse(displayName));
+    return true;
+  }
+
+  if (isDanceParty(message.text)) {
+    await say(buildDancePartyMessage());
+    return true;
+  }
+
+  if (isTikTok(message.text)) {
+    await say(TIKTOK_BLOCKS);
+    return true;
+  }
+
+  if (isRickroll(message.text)) {
+    await say(RICKROLL_BLOCKS);
+    return true;
+  }
+
+  return false;
+}
+
 // Wire all the Bolt event listeners onto `deps.app`. Pure: takes deps, registers handlers.
+/**
+ * @param {AppDeps} deps
+ * @returns {void}
+ */
 export function registerHandlers(deps) {
   // `chat` is consumed inside runChatTurn (via `deps`); everything else is used
   // directly by the handlers below.
   const { app, convoStore, geminiClient, geminiImageModel, botName, botToken } = deps;
 
-  app.message(async ({ message, say, client, context }) => {
-    if (!message) {
-      console.log('Received undefined message');
-      return;
-    }
-    if (context.botUserId && message.text && message.text.includes(`<@${context.botUserId}>`)) {
-      return;
-    }
-    // Slack tags messages with attached files as subtype 'file_share' — let
-    // those through so vision uploads reach the LLM. All other subtypes
-    // (edits, deletes, channel joins, etc.) are skipped.
-    if (message.subtype && message.subtype !== 'file_share') return;
-    // Ignore bot-originated messages (prevents loops). Match the mention
-    // handler: some bot messages carry bot_profile but no bot_id.
-    if (message.bot_profile || message.bot_id) return;
-
-    if (isLoveYou(message.text)) {
-      await say('I know.');
-      return;
-    }
-
-    if (isPodBayDoor(message.text)) {
-      // This branch makes a live users.info call — the only canned response
-      // that does I/O. Guard it so a transient Slack API failure can't take
-      // down the handler with an unhandled rejection; fall back to HAL's
-      // canonical "Dave" so the gag still lands.
-      let displayName = 'Dave';
-      try {
-        const userInfo = await app.client.users.info({ token: botToken, user: message.user });
-        displayName = userInfo.user.profile.display_name || userInfo.user.real_name || displayName;
-      } catch (err) {
-        console.warn('pod bay: users.info failed, using fallback name:', err?.message || err);
-      }
-      await say(formatPodBayResponse(displayName));
-      return;
-    }
-
-    if (isDanceParty(message.text)) {
-      await say(buildDancePartyMessage());
-      return;
-    }
-
-    if (isTikTok(message.text)) {
-      await say(TIKTOK_BLOCKS);
-      return;
-    }
-
-    if (isRickroll(message.text)) {
-      await say(RICKROLL_BLOCKS);
-      return;
-    }
-
-    const channelType = message.channel_type;
-    if (channelType !== 'im' && channelType !== 'mpim') return;
-
-    // Thread summaries work without an @-mention in DMs/MPIMs, where the bot
-    // is the conversational partner: "summarize this thread" anywhere, or any
-    // short summarize-shaped message (typos included) from inside a thread.
-    // Outside a thread there is nothing to summarize — canned guidance beats
-    // letting the LLM improvise a refusal.
-    if (
-      isThreadSummaryRequest(message.text) ||
-      (message.thread_ts && isBareSummaryRequest(message.text))
-    ) {
-      if (!message.thread_ts) {
-        await say(THREAD_SUMMARY_GUIDANCE);
+  app.message(
+    /** @param {MessageHandlerArgs} args */
+    async ({ message, say, client, context }) => {
+      if (!message) {
+        console.log('Received undefined message');
         return;
       }
+      if (context.botUserId && message.text && message.text.includes(`<@${context.botUserId}>`)) {
+        return;
+      }
+      // Slack tags messages with attached files as subtype 'file_share' — let
+      // those through so vision uploads reach the LLM. All other subtypes
+      // (edits, deletes, channel joins, etc.) are skipped.
+      if (message.subtype && message.subtype !== 'file_share') return;
+      // Ignore bot-originated messages (prevents loops). Match the mention
+      // handler: some bot messages carry bot_profile but no bot_id.
+      if (message.bot_profile || message.bot_id) return;
+
+      if (await handleCannedTrigger({ message, say, app, botToken })) return;
+
+      const channelType = message.channel_type;
+      if (channelType !== 'im' && channelType !== 'mpim') return;
+
+      // Thread summaries work without an @-mention in DMs/MPIMs, where the bot
+      // is the conversational partner: "summarize this thread" anywhere, or any
+      // short summarize-shaped message (typos included) from inside a thread.
+      // Outside a thread there is nothing to summarize — canned guidance beats
+      // letting the LLM improvise a refusal.
+      if (isSummaryTrigger(message)) {
+        if (!message.thread_ts) {
+          await say(THREAD_SUMMARY_GUIDANCE);
+          return;
+        }
+        const threadTs = message.thread_ts;
+        /** @type {SayFn} */
+        const sayInThread = (payload) => {
+          const obj = typeof payload === 'string' ? { text: payload } : payload;
+          return say({ ...obj, thread_ts: threadTs });
+        };
+        await runThreadSummary({
+          message,
+          deps,
+          client,
+          context,
+          say: sayInThread,
+          streamFactory: makeDmStreamFactory({
+            deps,
+            client,
+            context,
+            channel: message.channel,
+            threadTs,
+          }),
+        });
+        return;
+      }
+
+      await runChatTurn({
+        message,
+        say,
+        deps,
+        errorLabel: `Error in ${channelType} message processing:`,
+        // Slack only streams into threads (startStream without thread_ts fails
+        // with invalid_thread_ts — verified live), so DM streams are rooted at
+        // the user's message; replies inside that thread keep streaming there.
+        // If Slack still refuses, the sink falls back to a flat say().
+        streamFactory: makeDmStreamFactory({
+          deps,
+          client,
+          context,
+          channel: message.channel,
+          threadTs: message.thread_ts || message.ts,
+        }),
+      });
+    }
+  );
+
+  app.message(
+    directMention,
+    /** @param {MessageHandlerArgs} args */
+    async ({ message, say, sayStream, client, context }) => {
+      if (!message) return;
+      // Slack tags messages with attached files as subtype 'file_share' — let
+      // those through so vision uploads reach the LLM. All other subtypes
+      // (edits, deletes, channel joins, etc.) are skipped.
+      if (message.subtype && message.subtype !== 'file_share') return;
+      // Bail on bot-originated messages to prevent loops; thread replies from
+      // humans are allowed through so Data can hold a back-and-forth in-thread.
+      if (message.bot_profile || message.bot_id) return;
+
+      // Channel @-mentions reply in-thread: continue the existing thread if the
+      // mention came from one, otherwise start a new thread rooted at the
+      // mention itself. Keeps Data from flooding the channel.
+      const threadTs = message.thread_ts || message.ts;
+      /** @type {SayFn} */
       const sayInThread = (payload) => {
         const obj = typeof payload === 'string' ? { text: payload } : payload;
-        return say({ ...obj, thread_ts: message.thread_ts });
+        return say({ ...obj, thread_ts: threadTs });
       };
-      await runThreadSummary({
-        message,
-        deps,
-        client,
-        context,
-        say: sayInThread,
-        streamFactory: deps.streamReplies
-          ? () =>
-              client.chatStream({
-                channel: message.channel,
-                thread_ts: message.thread_ts,
-                recipient_team_id: context.teamId ?? context.enterpriseId,
-                recipient_user_id: context.userId,
-                buffer_size: STREAM_BUFFER_SIZE,
-              })
-          : null,
-      });
-      return;
-    }
 
-    await runChatTurn({
-      message,
-      say,
-      deps,
-      errorLabel: `Error in ${channelType} message processing:`,
-      // Slack only streams into threads (startStream without thread_ts fails
-      // with invalid_thread_ts — verified live), so DM streams are rooted at
-      // the user's message; replies inside that thread keep streaming there.
-      // If Slack still refuses, the sink falls back to a flat say().
-      streamFactory: deps.streamReplies
-        ? () =>
-            client.chatStream({
-              channel: message.channel,
-              thread_ts: message.thread_ts || message.ts,
-              recipient_team_id: context.teamId ?? context.enterpriseId,
-              recipient_user_id: context.userId,
-              buffer_size: STREAM_BUFFER_SIZE,
-            })
-        : null,
-    });
-  });
-
-  app.message(directMention, async ({ message, say, sayStream, client, context }) => {
-    if (!message) return;
-    // Slack tags messages with attached files as subtype 'file_share' — let
-    // those through so vision uploads reach the LLM. All other subtypes
-    // (edits, deletes, channel joins, etc.) are skipped.
-    if (message.subtype && message.subtype !== 'file_share') return;
-    // Bail on bot-originated messages to prevent loops; thread replies from
-    // humans are allowed through so Data can hold a back-and-forth in-thread.
-    if (message.bot_profile || message.bot_id) return;
-
-    // Channel @-mentions reply in-thread: continue the existing thread if the
-    // mention came from one, otherwise start a new thread rooted at the
-    // mention itself. Keeps Data from flooding the channel.
-    const threadTs = message.thread_ts || message.ts;
-    const sayInThread = (payload) => {
-      const obj = typeof payload === 'string' ? { text: payload } : payload;
-      return say({ ...obj, thread_ts: threadTs });
-    };
-
-    if (isHelpRequest(message.text)) {
-      await sayInThread(buildHelpText(botName));
-      return;
-    }
-
-    if (isTheRules(message.text)) {
-      await sayInThread(ASIMOV_RULES);
-      return;
-    }
-
-    if (message.text && /\bdad\s*joke\b/i.test(message.text)) {
-      try {
-        const joke = await fetchDadJoke(fetch);
-        const { joke: jokeText, zinger } = formatDadJoke(joke);
-        await sayInThread(jokeText);
-        if (zinger) {
-          // Fire-and-forget the zinger after a beat for comedic timing — don't
-          // hold the handler open for 10s waiting on it. Errors are logged only.
-          setTimeout(() => {
-            sayInThread(zinger).catch((err) =>
-              console.error('Failed to post dad joke zinger:', err)
-            );
-          }, 10000);
-        }
-      } catch (error) {
-        console.error(error);
-        await sayInThread(`Encountered an error :( ${error}`);
+      if (isHelpRequest(message.text)) {
+        await sayInThread(buildHelpText(botName || 'Data'));
+        return;
       }
-      return;
-    }
 
-    if (
-      isThreadSummaryRequest(message.text) ||
-      (message.thread_ts && isBareSummaryRequest(message.text))
-    ) {
-      await runThreadSummary({
+      if (isTheRules(message.text)) {
+        await sayInThread(ASIMOV_RULES);
+        return;
+      }
+
+      if (message.text && /\bdad\s*joke\b/i.test(message.text)) {
+        try {
+          const joke = await fetchDadJoke(fetch);
+          const { joke: jokeText, zinger } = formatDadJoke(joke);
+          await sayInThread(jokeText);
+          if (zinger) {
+            // Fire-and-forget the zinger after a beat for comedic timing — don't
+            // hold the handler open for 10s waiting on it. Errors are logged only.
+            setTimeout(() => {
+              sayInThread(zinger).catch((err) =>
+                console.error('Failed to post dad joke zinger:', err)
+              );
+            }, 10000);
+          }
+        } catch (error) {
+          console.error(error);
+          await sayInThread(`Encountered an error :( ${error}`);
+        }
+        return;
+      }
+
+      if (isSummaryTrigger(message)) {
+        await runThreadSummary({
+          message,
+          deps,
+          client,
+          context,
+          say: sayInThread,
+          streamFactory:
+            deps.streamReplies && sayStream
+              ? () => sayStream({ buffer_size: STREAM_BUFFER_SIZE })
+              : null,
+        });
+        return;
+      }
+
+      await runChatTurn({
         message,
-        deps,
-        client,
-        context,
         say: sayInThread,
+        deps,
+        errorLabel: 'Error in direct mention processing:',
+        // Bolt's sayStream targets thread_ts ?? ts — the same thread sayInThread
+        // replies into — so streamed and non-streamed replies land in one place.
         streamFactory:
           deps.streamReplies && sayStream
             ? () => sayStream({ buffer_size: STREAM_BUFFER_SIZE })
             : null,
       });
-      return;
     }
+  );
 
-    await runChatTurn({
-      message,
-      say: sayInThread,
-      deps,
-      errorLabel: 'Error in direct mention processing:',
-      // Bolt's sayStream targets thread_ts ?? ts — the same thread sayInThread
-      // replies into — so streamed and non-streamed replies land in one place.
-      streamFactory:
-        deps.streamReplies && sayStream
-          ? () => sayStream({ buffer_size: STREAM_BUFFER_SIZE })
-          : null,
-    });
-  });
-
-  app.command('/image', async ({ command, ack, respond, client }) => {
-    try {
-      await ack();
-
-      if (!command.text || command.text.trim() === '') {
-        await respond({
-          text: 'I need a description to generate an image. Please provide a prompt after the /image command.',
-          response_type: 'ephemeral',
-        });
-        return;
-      }
-
-      const prompt = command.text;
-      await respond({
-        text: `:art: Generating image for prompt: "${prompt}"...`,
-        blocks: [
-          {
-            type: 'section',
-            text: { type: 'mrkdwn', text: `:art: *Generating image with Gemini*` },
-          },
-          { type: 'section', text: { type: 'mrkdwn', text: `> ${prompt}` } },
-          {
-            type: 'context',
-            elements: [
-              { type: 'mrkdwn', text: ':hourglass_flowing_sand: _This may take a few moments..._' },
-            ],
-          },
-        ],
-        response_type: 'ephemeral',
-      });
-
-      queueMicrotask(async () => {
-        try {
-          const imageBuffer = await generateImage(prompt, {
-            client: geminiClient,
-            model: geminiImageModel,
-          });
-          await client.files.uploadV2({
-            token: botToken,
-            channel_id: command.channel_id,
-            file: imageBuffer,
-            filename: 'gemini-image.png',
-            title: prompt,
-            initial_comment: `Here's the Gemini image for: "${prompt}"`,
-            alt_text: `Gemini generated image for: ${prompt}`,
-          });
-        } catch (error) {
-          console.error('Error in async image generation:', error);
-          await respond({
-            text: `❌ Image generation failed: ${error.message}`,
-            response_type: 'ephemeral',
-            replace_original: false,
-          });
-        }
-      });
-    } catch (error) {
-      console.error('Error in initial /image command handling:', error);
+  app.command(
+    '/image',
+    /** @param {CommandHandlerArgs} args */
+    async ({ command, ack, respond, client }) => {
       try {
+        await ack();
+
+        if (!command.text || command.text.trim() === '') {
+          await respond({
+            text: 'I need a description to generate an image. Please provide a prompt after the /image command.',
+            response_type: 'ephemeral',
+          });
+          return;
+        }
+
+        const prompt = command.text;
         await respond({
-          text: `❌ Error processing command: ${error.message}`,
+          text: `:art: Generating image for prompt: "${prompt}"...`,
+          blocks: [
+            {
+              type: 'section',
+              text: { type: 'mrkdwn', text: `:art: *Generating image with Gemini*` },
+            },
+            { type: 'section', text: { type: 'mrkdwn', text: `> ${prompt}` } },
+            {
+              type: 'context',
+              elements: [
+                {
+                  type: 'mrkdwn',
+                  text: ':hourglass_flowing_sand: _This may take a few moments..._',
+                },
+              ],
+            },
+          ],
           response_type: 'ephemeral',
         });
-      } catch (respondError) {
-        console.error('Failed to send error response:', respondError);
+
+        queueMicrotask(async () => {
+          try {
+            const imageBuffer = await generateImage(prompt, {
+              client: geminiClient,
+              model: geminiImageModel,
+            });
+            await client.files.uploadV2({
+              token: botToken,
+              channel_id: command.channel_id,
+              file: imageBuffer,
+              filename: 'gemini-image.png',
+              title: prompt,
+              initial_comment: `Here's the Gemini image for: "${prompt}"`,
+              alt_text: `Gemini generated image for: ${prompt}`,
+            });
+          } catch (error) {
+            console.error('Error in async image generation:', error);
+            await respond({
+              text: `❌ Image generation failed: ${errorMessage(error)}`,
+              response_type: 'ephemeral',
+              replace_original: false,
+            });
+          }
+        });
+      } catch (error) {
+        console.error('Error in initial /image command handling:', error);
+        try {
+          await respond({
+            text: `❌ Error processing command: ${errorMessage(error)}`,
+            response_type: 'ephemeral',
+          });
+        } catch (respondError) {
+          console.error('Failed to send error response:', respondError);
+        }
       }
     }
-  });
+  );
 
   // Let a user wipe their own conversation history. History is keyed by user id
   // alone, so this resets Data's memory of the user everywhere, not just the
   // channel the command was invoked from. Reply is ephemeral so it stays quiet.
-  app.command('/forget', async ({ command, ack, respond }) => {
-    try {
-      await ack();
-      await clearHistory(command.user_id, { convoStore });
-      console.log(`Cleared conversation history for user ${command.user_id}`);
-      await respond({
-        text: 'My memory of our previous conversation has been erased. I am now a blank slate, ready to begin anew. How may I assist you?',
-        response_type: 'ephemeral',
-      });
-    } catch (error) {
-      console.error('Error in /forget command handling:', error);
+  app.command(
+    '/forget',
+    /** @param {CommandHandlerArgs} args */
+    async ({ command, ack, respond }) => {
       try {
+        await ack();
+        await clearHistory(command.user_id, { convoStore });
+        console.log(`Cleared conversation history for user ${command.user_id}`);
         await respond({
-          text: `❌ I was unable to clear our conversation history: ${error.message}`,
+          text: 'My memory of our previous conversation has been erased. I am now a blank slate, ready to begin anew. How may I assist you?',
           response_type: 'ephemeral',
         });
-      } catch (respondError) {
-        console.error('Failed to send error response:', respondError);
+      } catch (error) {
+        console.error('Error in /forget command handling:', error);
+        try {
+          await respond({
+            text: `❌ I was unable to clear our conversation history: ${errorMessage(error)}`,
+            response_type: 'ephemeral',
+          });
+        } catch (respondError) {
+          console.error('Failed to send error response:', respondError);
+        }
       }
     }
-  });
+  );
 }
 
+/**
+ * @param {AppDeps} [deps]
+ * @returns {Promise<void>}
+ */
 export async function start(deps = buildDeps()) {
   // Graceful shutdown
+  /**
+   * @param {string} signal
+   */
   const shutdown = async (signal) => {
     console.log(`Received ${signal}, stopping app...`);
     try {
       await deps.app.stop();
     } catch (err) {
-      console.error('Error while stopping app:', err && err.message ? err.message : err);
+      console.error('Error while stopping app:', errorMessage(err));
     }
     process.exit(0);
   };

@@ -1,0 +1,265 @@
+import type { ChatRequest, ChatResponse } from 'ollama';
+import type { App } from '@slack/bolt';
+
+export interface ImageAttachment {
+  mimeType: string;
+  data: string;
+}
+
+export type ChatRole = 'system' | 'user' | 'assistant';
+
+export interface ChatMessage {
+  role: ChatRole;
+  content: string;
+  images?: ImageAttachment[];
+}
+
+export type DeltaHandler = (delta: string) => void | Promise<unknown>;
+
+export interface ChatResult {
+  text: string;
+}
+
+export interface HandledReply {
+  text: string;
+  streamed: boolean;
+}
+
+export interface ChatAdapter {
+  backend?: string;
+  model?: string;
+  chat(params: { messages: ChatMessage[] }): Promise<ChatResult>;
+  chatStream?(params: { messages: ChatMessage[]; onDelta: DeltaHandler }): Promise<ChatResult>;
+}
+
+export interface StreamingChatAdapter extends ChatAdapter {
+  chatStream(params: { messages: ChatMessage[]; onDelta: DeltaHandler }): Promise<ChatResult>;
+}
+
+export interface ConvoStore {
+  get(key: string): Promise<ChatMessage[] | undefined>;
+  set(key: string, value: ChatMessage[]): Promise<unknown>;
+  delete(key: string): Promise<boolean>;
+}
+
+export interface OllamaChatResponse {
+  message?: {
+    role?: string;
+    content?: string;
+  };
+}
+
+export interface OllamaClientLike {
+  chat(
+    request: ChatRequest & { stream: true }
+  ): Promise<AsyncIterable<OllamaChatResponse | ChatResponse>>;
+  chat(request: ChatRequest & { stream?: false }): Promise<OllamaChatResponse | ChatResponse>;
+}
+
+export interface GeminiContentPart {
+  text?: string;
+  inlineData?: {
+    mimeType?: string;
+    data?: string;
+  };
+}
+
+export interface GeminiContent {
+  role: 'user' | 'model';
+  parts: GeminiContentPart[];
+}
+
+export interface GeminiGenerateContentRequest {
+  model: string;
+  contents: string | GeminiContent[];
+  config?: {
+    systemInstruction?: string;
+  };
+}
+
+export interface GeminiGenerateContentResponse {
+  text?: string;
+  candidates?: Array<{
+    content?: {
+      parts?: GeminiContentPart[];
+    };
+  }>;
+}
+
+export interface GeminiClientLike {
+  models: {
+    generateContent(request: GeminiGenerateContentRequest): Promise<GeminiGenerateContentResponse>;
+    generateContentStream?(
+      request: GeminiGenerateContentRequest
+    ): Promise<AsyncIterable<GeminiGenerateContentResponse>>;
+  };
+}
+
+export interface SlackFile {
+  id?: string;
+  mimetype?: string;
+  url_private?: string;
+}
+
+export interface IncomingSlackMessage {
+  text?: string;
+  user?: string;
+  channel?: string;
+  channel_type?: string;
+  ts?: string;
+  thread_ts?: string;
+  subtype?: string;
+  bot_id?: string;
+  bot_profile?: unknown;
+  edited?: unknown;
+  files?: SlackFile[];
+  images?: ImageAttachment[];
+}
+
+export interface SlackStreamer {
+  ts?: string;
+  append(args: { markdown_text: string }): Promise<unknown>;
+  stop(args?: { markdown_text?: string }): Promise<unknown>;
+}
+
+export type StreamFactory = () => SlackStreamer;
+
+export interface StreamSink {
+  readonly active: boolean;
+  push(delta: string): Promise<void>;
+  finish(trailer?: string): Promise<boolean>;
+}
+
+export type SayPayload =
+  | string
+  | {
+      text?: string;
+      blocks?: unknown[];
+      thread_ts?: string;
+      [key: string]: unknown;
+    };
+
+export type SayFn = (payload: SayPayload) => Promise<unknown>;
+
+export interface SlackUserInfo {
+  real_name?: string;
+  profile?: {
+    display_name?: string;
+  };
+}
+
+export interface SlackThreadMessage {
+  ts?: string;
+  user?: string;
+  bot_id?: string;
+  subtype?: string;
+  text?: string;
+}
+
+export interface SlackSummaryClient {
+  conversations: {
+    replies(args: { channel: string; ts: string; limit?: number }): Promise<{
+      messages?: SlackThreadMessage[];
+      has_more?: boolean;
+    }>;
+  };
+  users: {
+    info(args: { token?: string; user: string }): Promise<{
+      user?: SlackUserInfo;
+    }>;
+  };
+  chatStream?: (args: {
+    channel: string;
+    thread_ts?: string;
+    recipient_team_id?: string;
+    recipient_user_id?: string;
+    buffer_size?: number;
+  }) => SlackStreamer;
+}
+
+export interface SlackContext {
+  botUserId?: string;
+  teamId?: string;
+  enterpriseId?: string;
+  userId?: string;
+}
+
+export interface SlackReactionClient {
+  reactions: {
+    add(args: { channel: string; timestamp: string; name: string }): Promise<unknown>;
+    remove(args: { channel: string; timestamp: string; name: string }): Promise<unknown>;
+  };
+  users?: {
+    info(args: { token?: string; user: string }): Promise<{
+      user?: SlackUserInfo;
+    }>;
+  };
+}
+
+export interface SlackAppLike {
+  client: SlackReactionClient | App['client'];
+  message(...args: unknown[]): void;
+  command(name: string | RegExp, ...listeners: unknown[]): void;
+  start(port: number | string): Promise<unknown>;
+  stop(...args: unknown[]): Promise<unknown>;
+}
+
+export interface SlackCommandPayload {
+  text?: string;
+  channel_id: string;
+  user_id: string;
+}
+
+export interface SlackRespondPayload {
+  text: string;
+  blocks?: unknown[];
+  response_type?: 'ephemeral' | 'in_channel';
+  replace_original?: boolean;
+}
+
+export interface SlackFileUploadClient {
+  files: {
+    uploadV2(args: {
+      token?: string;
+      channel_id: string;
+      file: Buffer;
+      filename: string;
+      title: string;
+      initial_comment: string;
+      alt_text: string;
+    }): Promise<unknown>;
+  };
+}
+
+export interface AppDeps {
+  app: SlackAppLike;
+  chat: ChatAdapter;
+  convoStore: ConvoStore;
+  geminiClient: GeminiClientLike | null;
+  geminiImageModel: string;
+  botName: string | undefined;
+  botToken: string | undefined;
+  streamReplies: boolean;
+}
+
+export type DepsOverrides = Partial<AppDeps>;
+
+export type FetchLike = (
+  url: string,
+  init?: { headers?: Record<string, string> }
+) => Promise<{ text(): Promise<string> }>;
+
+export interface MessageHandlerArgs {
+  message?: IncomingSlackMessage;
+  say: SayFn;
+  sayStream?: (args?: { buffer_size?: number }) => SlackStreamer;
+  client: SlackSummaryClient;
+  context: SlackContext;
+}
+
+export interface CommandHandlerArgs {
+  command: SlackCommandPayload;
+  ack: () => Promise<void>;
+  respond: (payload: SlackRespondPayload) => Promise<unknown>;
+  client: SlackFileUploadClient;
+}
