@@ -13,7 +13,8 @@ npm install      # Install dependencies
 npm start        # Run the bot
 npm run qa:local      # Interactive local QA REPL (no Slack/Redis/secrets required)
 npm run qa:smoke      # Automated 6-scenario end-to-end local QA smoke check
-npm test              # Run tests (node --test)
+npm test              # Run unit tests (node --test)
+npm run test:integration # Run live Redis Keyv integration tests (requires REDIS_URL)
 npm run test:coverage # Run tests with line/branch/function coverage gates
 npm run lint          # Check code style and complexity/size rules
 npm run lint:fix      # Auto-fix linting issues

@@ -10,6 +10,7 @@
     "qa:smoke": "node scripts/qa-local.js --smoke",
     "prepare": "husky",
     "test": "node --test",
+    "test:integration": "node --test test/integration/*.integration.test.js",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-exclude=\"test/**\" --test-coverage-lines=90 --test-coverage-branches=85 --test-coverage-functions=90",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
