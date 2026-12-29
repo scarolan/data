@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new bot capability, command, or improvement
+title: '[Feature]: '
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What problem does this solve or what capability does it unlock?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the desired behavior, command syntax, or configuration.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: |
+        - [ ] Unit tests cover the new behavior without live external calls
+        - [ ] Docs and manifest.yaml updated if scopes or commands change

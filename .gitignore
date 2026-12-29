@@ -1,9 +1,32 @@
-# node / npm
+# Node / npm
 node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+# Build and coverage artifacts
+coverage/
+dist/
+lcov.info
+.harness/reports/
 
 # Local environment and credentials
 run_bot.ps1
 *.env
+.env.*
+!.env.example
 
-# Local Claude Code settings
+# IDE and editor configs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local AI agent settings and reports
 .claude/
+.factory/
