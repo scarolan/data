@@ -13,6 +13,7 @@ dotenv.config({ quiet: true });
 import { buildDeps, validateRequiredEnv } from './lib/deps.js';
 import { handleMessage, clearHistory } from './lib/chat.js';
 import { generateImage } from './lib/image.js';
+import { logger } from './lib/logger.js';
 import { summarizeThread } from './lib/summarize.js';
 import {
   ASIMOV_RULES,
@@ -85,7 +86,7 @@ async function addThinkingReaction(app, channel, ts) {
     await app.client.reactions.add({ channel, timestamp: ts, name: THINKING_REACTION });
     return true;
   } catch (err) {
-    console.warn('Failed to add thinking reaction:', errorMessage(err));
+    logger.warn({ err, channel, ts }, 'Failed to add thinking reaction');
     return false;
   }
 }
@@ -101,7 +102,7 @@ async function removeThinkingReaction(app, channel, ts) {
   try {
     await app.client.reactions.remove({ channel, timestamp: ts, name: THINKING_REACTION });
   } catch (err) {
-    console.warn('Failed to remove thinking reaction:', errorMessage(err));
+    logger.warn({ err, channel, ts }, 'Failed to remove thinking reaction');
   }
 }
 
@@ -122,9 +123,9 @@ async function extractMessageImages(message, botToken) {
     (f) => typeof f.mimetype === 'string' && VISION_MIME_TYPES.includes(f.mimetype)
   );
   if (allFiles.length && !imageFiles.length) {
-    console.log(
-      `Message has ${allFiles.length} attachment(s) but none are supported image types:`,
-      allFiles.map((f) => f.mimetype).join(', ')
+    logger.info(
+      { attachmentCount: allFiles.length, mimeTypes: allFiles.map((f) => f.mimetype) },
+      'Message attachments contain no supported image types'
     );
   }
   /** @type {ImageAttachment[]} */
@@ -136,18 +137,21 @@ async function extractMessageImages(message, botToken) {
         headers: { Authorization: `Bearer ${botToken}` },
       });
       if (!res.ok) {
-        console.warn(`Slack file fetch ${file.id}: HTTP ${res.status}`);
+        logger.warn(
+          { fileId: file.id, status: res.status },
+          'Slack file fetch returned non-OK HTTP status'
+        );
         continue;
       }
       const buf = Buffer.from(await res.arrayBuffer());
       out.push({ mimeType: file.mimetype, data: buf.toString('base64') });
-      console.log(
-        `Vision: extracted ${file.mimetype} (${(buf.length / 1024).toFixed(1)}KB) from Slack file ${
-          file.id
-        }`
+      const sizeKB = (buf.length / 1024).toFixed(1);
+      logger.info(
+        { fileId: file.id, mimeType: file.mimetype, sizeKB },
+        `Vision: extracted ${file.mimetype} (${sizeKB}KB) from Slack file ${file.id}`
       );
     } catch (err) {
-      console.warn(`Slack file fetch ${file.id} failed:`, errorMessage(err));
+      logger.warn({ err, fileId: file.id }, 'Slack file fetch failed');
     }
   }
   return out;
@@ -186,7 +190,7 @@ export function makeStreamSink(createStreamer) {
         await streamer.append({ markdown_text: delta });
       } catch (err) {
         broken = true;
-        console.warn('Streaming append failed; falling back to a plain reply:', errorMessage(err));
+        logger.warn({ err }, 'Streaming append failed; falling back to a plain reply');
       }
     },
     // Finalize the stream; `trailer` (optional) is appended before stopping —
@@ -205,7 +209,7 @@ export function makeStreamSink(createStreamer) {
         await activeStreamer.stop(trailer ? { markdown_text: trailer } : undefined);
         return true;
       } catch (err) {
-        console.warn('Streaming stop failed:', errorMessage(err));
+        logger.warn({ err }, 'Streaming stop failed');
         return visible();
       }
     },
@@ -253,7 +257,7 @@ export async function runChatTurn({ message, say, deps, errorLabel, streamFactor
     if (reacted) await removeThinkingReaction(app, message.channel, message.ts);
     await deliverReply({ sink, result, say });
   } catch (error) {
-    console.error(errorLabel, error);
+    logger.error({ err: error, channel: message.channel, userId: message.user }, errorLabel);
     if (reacted) await removeThinkingReaction(app, message.channel, message.ts);
     await say(GENERIC_ERROR_TEXT);
   }
@@ -291,7 +295,10 @@ export async function runThreadSummary({ message, deps, client, context, say, st
     if (reacted) await removeThinkingReaction(app, message.channel, message.ts);
     await deliverReply({ sink, result, say });
   } catch (error) {
-    console.error('Error in thread summarization:', error);
+    logger.error(
+      { err: error, channel: message.channel, threadTs: message.thread_ts || message.ts },
+      'Error in thread summarization'
+    );
     if (reacted) await removeThinkingReaction(app, message.channel, message.ts);
     await say(GENERIC_ERROR_TEXT);
   }
@@ -377,7 +384,7 @@ async function handleCannedTrigger({ message, say, app, botToken }) {
           userInfo.user?.profile?.display_name || userInfo.user?.real_name || displayName;
       }
     } catch (err) {
-      console.warn('pod bay: users.info failed, using fallback name:', errorMessage(err));
+      logger.warn({ err, userId: message.user }, 'pod bay: users.info failed, using fallback name');
     }
     await say(formatPodBayResponse(displayName));
     return true;
@@ -415,7 +422,7 @@ export function registerHandlers(deps) {
     /** @param {MessageHandlerArgs} args */
     async ({ message, say, client, context }) => {
       if (!message) {
-        console.log('Received undefined message');
+        logger.warn('Received undefined message');
         return;
       }
       if (context.botUserId && message.text && message.text.includes(`<@${context.botUserId}>`)) {
@@ -530,12 +537,15 @@ export function registerHandlers(deps) {
             // hold the handler open for 10s waiting on it. Errors are logged only.
             setTimeout(() => {
               sayInThread(zinger).catch((err) =>
-                console.error('Failed to post dad joke zinger:', err)
+                logger.error({ err, channel: message.channel }, 'Failed to post dad joke zinger')
               );
             }, 10000);
           }
         } catch (error) {
-          console.error(error);
+          logger.error(
+            { err: error, channel: message.channel },
+            'Failed to fetch or post dad joke'
+          );
           await sayInThread(`Encountered an error :( ${error}`);
         }
         return;
@@ -624,7 +634,10 @@ export function registerHandlers(deps) {
               alt_text: `Gemini generated image for: ${prompt}`,
             });
           } catch (error) {
-            console.error('Error in async image generation:', error);
+            logger.error(
+              { err: error, channelId: command.channel_id, userId: command.user_id },
+              'Error in async image generation'
+            );
             await respond({
               text: `❌ Image generation failed: ${errorMessage(error)}`,
               response_type: 'ephemeral',
@@ -633,14 +646,17 @@ export function registerHandlers(deps) {
           }
         });
       } catch (error) {
-        console.error('Error in initial /image command handling:', error);
+        logger.error(
+          { err: error, channelId: command.channel_id, userId: command.user_id },
+          'Error in initial /image command handling'
+        );
         try {
           await respond({
             text: `❌ Error processing command: ${errorMessage(error)}`,
             response_type: 'ephemeral',
           });
         } catch (respondError) {
-          console.error('Failed to send error response:', respondError);
+          logger.error({ err: respondError }, 'Failed to send /image error response');
         }
       }
     }
@@ -656,20 +672,20 @@ export function registerHandlers(deps) {
       try {
         await ack();
         await clearHistory(command.user_id, { convoStore });
-        console.log(`Cleared conversation history for user ${command.user_id}`);
+        logger.info({ userId: command.user_id }, 'Cleared conversation history for user');
         await respond({
           text: 'My memory of our previous conversation has been erased. I am now a blank slate, ready to begin anew. How may I assist you?',
           response_type: 'ephemeral',
         });
       } catch (error) {
-        console.error('Error in /forget command handling:', error);
+        logger.error({ err: error, userId: command.user_id }, 'Error in /forget command handling');
         try {
           await respond({
             text: `❌ I was unable to clear our conversation history: ${errorMessage(error)}`,
             response_type: 'ephemeral',
           });
         } catch (respondError) {
-          console.error('Failed to send error response:', respondError);
+          logger.error({ err: respondError }, 'Failed to send /forget error response');
         }
       }
     }
@@ -686,24 +702,25 @@ export async function start(deps = buildDeps()) {
    * @param {string} signal
    */
   const shutdown = async (signal) => {
-    console.log(`Received ${signal}, stopping app...`);
+    logger.info({ signal }, 'Received shutdown signal, stopping app');
     try {
       await deps.app.stop();
     } catch (err) {
-      console.error('Error while stopping app:', errorMessage(err));
+      logger.error({ err, signal }, 'Error while stopping app');
     }
     process.exit(0);
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('uncaughtException', (err) => {
-    console.error('Uncaught exception:', err && err.stack ? err.stack : err);
+    logger.fatal({ err }, 'Uncaught exception');
     shutdown('uncaughtException');
   });
 
   registerHandlers(deps);
-  await deps.app.start(process.env.PORT || 3000);
-  console.log('Bot is alive!');
+  const port = process.env.PORT || 3000;
+  await deps.app.start(port);
+  logger.info({ port }, 'Bot is alive');
 }
 
 // Only boot the bot when this module is run directly. This is what lets the

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 
 import { runChatTurn, runThreadSummary, makeStreamSink, registerHandlers, start } from '../app.js';
+import { logger } from '../lib/logger.js';
 
 /** @typedef {import('../lib/types.js').AppDeps} AppDeps */
 /** @typedef {import('../lib/types.js').ChatMessage} ChatMessage */
@@ -898,7 +899,7 @@ test('mention handler logs a failed zinger post without throwing', async (t) => 
   t.mock.timers.enable({ apis: ['setTimeout'] });
   /** @type {unknown[][]} */
   const errors = [];
-  t.mock.method(console, 'error', /** @param {unknown[]} a */ (...a) => errors.push(a));
+  t.mock.method(logger, 'error', /** @param {unknown[]} a */ (...a) => errors.push(a));
   const { app } = setupHandlers();
   assert.ok(app.handlers.mention);
   const { args } = mentionArgs({ ...baseMessage, text: '<@B1> dad joke' });
@@ -911,7 +912,7 @@ test('mention handler logs a failed zinger post without throwing', async (t) => 
   await app.handlers.mention(args);
   t.mock.timers.tick(10000);
   await new Promise((r) => setImmediate(r));
-  assert.match(String(errors.at(-1)?.[0]), /zinger/);
+  assert.match(String(errors.at(-1)?.[1]), /zinger/);
 });
 
 test('mention handler reports dad joke fetch failures in-thread', async (t) => {
@@ -1131,7 +1132,8 @@ test('start registers handlers, starts the app, and wires graceful shutdown', as
     }
   );
   const exit = t.mock.method(process, 'exit', () => /** @type {never} */ (undefined));
-  t.mock.method(console, 'error', () => {});
+  t.mock.method(logger, 'error', () => {});
+  t.mock.method(logger, 'fatal', () => {});
 
   const app = makeFakeBoltApp();
   /** @type {number | string | null} */
