@@ -48,7 +48,7 @@ test('health server serves /healthz, /readyz (200/503), 404, and 405', async (t)
     assert.strictEqual(throwRes.status, 503);
     const throwBody = /** @type {{ status: string, reason: string }} */ (await throwRes.json());
     assert.strictEqual(throwBody.status, 'not_ready');
-    assert.match(throwBody.reason, /store exploded/);
+    assert.strictEqual(throwBody.reason, 'Readiness check failed');
 
     const notFound = await fetch(`${base}/unknown`);
     assert.strictEqual(notFound.status, 404);
