@@ -1,0 +1,19 @@
+# Changelog
+
+## [2.2.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.1.0...data-bolt-js-slack-chatbot-v2.2.0) (2026-12-29)
+
+
+### Features
+
+* add local interactive QA harness and Node 22 devcontainer ([818fe34](https://github.com/scarolan/data/commit/818fe349b02219bb7a4083bab112d7f2cb170e55))
+* add local interactive QA harness and Node 22 devcontainer ([023b544](https://github.com/scarolan/data/commit/023b544053202fd72acaba6bf5c97fd1c147c0c9))
+* add runbooks, AGENTS.md checks, health probes, circuit breakers, jscpd, and release-please ([#60](https://github.com/scarolan/data/issues/60)) ([325a2f7](https://github.com/scarolan/data/commit/325a2f7e3d11c450ba63bc7fbb950ed5ae9e657f))
+* add structured JSON logging with redaction and secret scrubbing ([0dd6815](https://github.com/scarolan/data/commit/0dd6815210894c80000722501cf9e5a8fc9023b5))
+* add structured JSON logging with redaction and secret scrubbing ([54beff6](https://github.com/scarolan/data/commit/54beff62e39d54e4af9f967202729e718b66ceb6))
+
+
+### Bug Fixes
+
+* bound image request matcher input ([7e1a748](https://github.com/scarolan/data/commit/7e1a7487786db8564763f4d2f65a437ceb558146))
+* remove duplicate API call ([71b37e4](https://github.com/scarolan/data/commit/71b37e4afcd3f0674b39b2792f02da6f6c0015d0))
+* remove trailing comma in lib/health.js and update sanitized readyz test ([#61](https://github.com/scarolan/data/issues/61)) ([f3aef65](https://github.com/scarolan/data/commit/f3aef651d5d5318c8e47a39d1603f85893e9928e))
