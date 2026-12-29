@@ -1,0 +1,19 @@
+{
+  "name": "Data Slack Chatbot (Node 22)",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "postCreateCommand": "npm ci",
+  "containerEnv": {
+    "LOG_LEVEL": "info"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["dbaeumer.vscode-eslint", "esbenp.prettier-vscode"],
+      "settings": {
+        "editor.formatOnSave": true,
+        "editor.defaultFormatter": "esbenp.prettier-vscode",
+        "eslint.validate": ["javascript"]
+      }
+    }
+  },
+  "remoteUser": "node"
+}

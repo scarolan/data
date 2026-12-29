@@ -11,6 +11,8 @@ The chat layer talks to each provider's native SDK — no OpenAI chat/completion
 ```bash
 npm install      # Install dependencies
 npm start        # Run the bot
+npm run qa:local      # Interactive local QA REPL (no Slack/Redis/secrets required)
+npm run qa:smoke      # Automated 6-scenario end-to-end local QA smoke check
 npm test              # Run tests (node --test)
 npm run test:coverage # Run tests with line/branch/function coverage gates
 npm run lint          # Check code style and complexity/size rules
@@ -39,7 +41,12 @@ lib/
   summarize.js             # summarizeThread — fetch + transcript + one-shot LLM briefing
   image.js                 # generateImage via Gemini (client + model injected)
   logger.js                # Structured pino JSON logger with field redaction & secret scrubbing
+  qa-harness.js            # Mock Slack/LLM/Keyv local interactive QA harness & smoke suite
   deps.js                  # buildDeps() factory, validateRequiredEnv()
+scripts/
+  qa-local.js              # Interactive CLI & --smoke runner for local QA without secrets
+.devcontainer/
+  devcontainer.json        # Node 22 devcontainer with ESLint/Prettier & npm ci setup
 test/
   responses.test.js        # Matcher + helper coverage
   chat.test.js             # handleMessage + convoStore persistence
