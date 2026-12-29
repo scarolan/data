@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.2.0...data-bolt-js-slack-chatbot-v2.3.0) (2026-12-29)
+
+
+### Features
+
+* add Prometheus /metrics, AsyncLocalStorage trace correlation, and live Redis integration tests ([#63](https://github.com/scarolan/data/issues/63)) ([024f2b8](https://github.com/scarolan/data/commit/024f2b88f3a5bc2a18c94a956ede429d571006b7))
+
 ## [2.2.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.1.0...data-bolt-js-slack-chatbot-v2.2.0) (2026-12-29)
 
 
