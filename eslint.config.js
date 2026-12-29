@@ -13,7 +13,7 @@ export default [
       globals: globals.node,
     },
     rules: {
-      'no-console': 'off',
+      'no-console': 'error',
       'no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       complexity: ['error', { max: 20 }],
       'max-lines': ['error', { max: 750, skipBlankLines: true, skipComments: true }],

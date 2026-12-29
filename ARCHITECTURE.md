@@ -53,7 +53,7 @@ This document explains the high-level architecture of the `data` Slack chatbot: 
 
 ## Error handling & observability
 
-- The app logs lifecycle events and errors with `console`. Consider a structured logger (pino/winston) for production.
+- The app logs structured JSON events and errors via `lib/logger.js` (powered by `pino`, configurable with `LOG_LEVEL`). Sensitive fields (`token`, `apiKey`, `password`, `authorization`, `cookie`, etc.) are redacted and secret patterns (Slack tokens, Gemini API keys, Bearer tokens, and URL credentials) are scrubbed from messages, URLs, and serialized errors.
 - `handleMessage` catches backend errors, distinguishes content/policy/safety/moderation errors (returns a "please rephrase" apology) from generic errors (returns a generic apology). Failed turns are not persisted into history.
 - `validateRequiredEnv()` runs at `start()` (not at module load), so missing env fails fast on boot without breaking `import` for tests.
 - Graceful shutdown handlers call `app.stop()` on `SIGINT`/`SIGTERM`/`uncaughtException`.
@@ -87,7 +87,7 @@ This document explains the high-level architecture of the `data` Slack chatbot: 
 
 ## Notes and future improvements
 
-- Replace `console` logging with a structured logger and optional remote export.
+- Add optional remote log/telemetry export (e.g., OpenTelemetry / log shipper) on top of `lib/logger.js`.
 - Consider an explicit Redis client passed into KeyvRedis to control connection lifecycle.
 - Cover the Bolt handlers themselves with integration tests (currently the canned-response _content_ is well-tested but the registration glue in `registerHandlers()` is not).
 - Surface Ollama's native features (`tools`, `format`, vision) through the adapter interface as features call for it.

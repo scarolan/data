@@ -38,6 +38,7 @@ lib/
   chat-backends.js         # makeOllamaChat() / makeGeminiChat() adapter factories
   summarize.js             # summarizeThread — fetch + transcript + one-shot LLM briefing
   image.js                 # generateImage via Gemini (client + model injected)
+  logger.js                # Structured pino JSON logger with field redaction & secret scrubbing
   deps.js                  # buildDeps() factory, validateRequiredEnv()
 test/
   responses.test.js        # Matcher + helper coverage
@@ -107,6 +108,7 @@ Loaded from `.env` via dotenv (see `.env.example`).
 - `BOT_PERSONALITY` — Custom system prompt
 - `REDIS_URL` — Redis connection (default: `redis://localhost:6379`)
 - `MEMORY_TTL_HOURS` — Conversation memory lifetime (default: 24)
+- `LOG_LEVEL` — Structured JSON log level via `pino` (`fatal`|`error`|`warn`|`info`|`debug`|`trace`|`silent`, default: `info`)
 
 ## Code Style
 
