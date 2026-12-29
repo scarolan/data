@@ -38,8 +38,17 @@ jobs:
       - name: Check dead code and unused dependencies
         run: npm run check:dead-code
 
+      - name: Check for duplicate code
+        run: npm run check:duplicates
+
+      - name: Validate AGENTS.md references
+        run: npm run check:agents-md
+
       - name: Run tests with coverage thresholds
         run: npm run test:coverage
+
+      - name: Run zero-secret local QA smoke checks
+        run: npm run qa:smoke
 
       - name: Syntax-check sources
         run: |

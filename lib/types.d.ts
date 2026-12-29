@@ -231,6 +231,18 @@ export interface SlackFileUploadClient {
   };
 }
 
+export interface RetryOptions {
+  maxRetries?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  shouldRetry?: (err: unknown) => boolean;
+  sleep?: (ms: number) => Promise<unknown>;
+}
+
+export interface CircuitBreakerLike {
+  execute<T>(fn: () => Promise<T>): Promise<T>;
+}
+
 export interface AppDeps {
   app: SlackAppLike;
   chat: ChatAdapter;
@@ -240,6 +252,7 @@ export interface AppDeps {
   botName: string | undefined;
   botToken: string | undefined;
   streamReplies: boolean;
+  healthPort?: number;
 }
 
 export type DepsOverrides = Partial<AppDeps>;

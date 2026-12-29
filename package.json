@@ -15,7 +15,9 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
-    "check:dead-code": "knip"
+    "check:dead-code": "knip",
+    "check:duplicates": "jscpd .",
+    "check:agents-md": "node scripts/validate-agents-md.js"
   },
   "lint-staged": {
     "*.js": [
@@ -51,6 +53,7 @@
     "eslint-plugin-prettier": "^5.5.7",
     "globals": "^17.11.0",
     "husky": "^9.1.7",
+    "jscpd": "^5.5.0",
     "knip": "^6.59.0",
     "lint-staged": "^16.4.0",
     "prettier": "^3.10.3",

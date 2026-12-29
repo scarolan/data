@@ -27,6 +27,7 @@ run_bot.ps1
 .DS_Store
 Thumbs.db
 
-# Local AI agent settings and reports
+# Local AI agent settings and reports (keep repo-shared skills tracked)
 .claude/
-.factory/
+.factory/*
+!.factory/skills/

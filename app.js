@@ -12,6 +12,7 @@ dotenv.config({ quiet: true });
 
 import { buildDeps, validateRequiredEnv } from './lib/deps.js';
 import { handleMessage, clearHistory } from './lib/chat.js';
+import { startHealthServer } from './lib/health.js';
 import { generateImage } from './lib/image.js';
 import { logger } from './lib/logger.js';
 import { summarizeThread } from './lib/summarize.js';
@@ -697,16 +698,28 @@ export function registerHandlers(deps) {
  * @returns {Promise<void>}
  */
 export async function start(deps = buildDeps()) {
+  /** @type {{ close: () => Promise<void> } | null} */
+  let healthServer = null;
+  let botReady = false;
+
   // Graceful shutdown
   /**
    * @param {string} signal
    */
   const shutdown = async (signal) => {
+    botReady = false;
     logger.info({ signal }, 'Received shutdown signal, stopping app');
     try {
       await deps.app.stop();
     } catch (err) {
       logger.error({ err, signal }, 'Error while stopping app');
+    }
+    if (healthServer) {
+      const activeHealthServer = healthServer;
+      healthServer = null;
+      await activeHealthServer.close().catch((err) => {
+        logger.error({ err, signal }, 'Error while closing health server');
+      });
     }
     process.exit(0);
   };
@@ -717,9 +730,21 @@ export async function start(deps = buildDeps()) {
     shutdown('uncaughtException');
   });
 
+  if (deps.healthPort !== undefined) {
+    healthServer = await startHealthServer({
+      port: deps.healthPort,
+      checkReady: async () => {
+        if (!botReady) return { ok: false, reason: 'Bot is still starting' };
+        await deps.convoStore.get('__health__');
+        return { ok: true };
+      },
+    });
+  }
+
   registerHandlers(deps);
   const port = process.env.PORT || 3000;
   await deps.app.start(port);
+  botReady = true;
   logger.info({ port }, 'Bot is alive');
 }
 

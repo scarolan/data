@@ -1,0 +1,15 @@
+{
+  "threshold": 5,
+  "minLines": 10,
+  "minTokens": 50,
+  "reporters": ["console"],
+  "ignore": [
+    "node_modules/**",
+    "coverage/**",
+    "dist/**",
+    "test/**",
+    "docs/**",
+    ".factory/**",
+    "package-lock.json"
+  ]
+}
