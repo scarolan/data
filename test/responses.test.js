@@ -56,8 +56,8 @@ test('buildDancePartyMessage picks 10-12 emoji using injected rng', () => {
 
   // rng → 0.999 → count is floor(0.999*3)+10 = 12, all from the last index.
   const high = () => 0.999;
-  const high_result = buildDancePartyMessage(high);
-  assert.strictEqual(high_result, DANCE_PARTY_EMOJI[DANCE_PARTY_EMOJI.length - 1].repeat(12));
+  const highResult = buildDancePartyMessage(high);
+  assert.strictEqual(highResult, DANCE_PARTY_EMOJI[DANCE_PARTY_EMOJI.length - 1].repeat(12));
 });
 
 test('isTikTok and isRickroll match their trigger phrases', () => {

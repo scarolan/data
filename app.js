@@ -314,6 +314,93 @@ async function deliverReply({ sink, result, say }) {
   if (!posted) await say(result.text);
 }
 
+/**
+ * @param {IncomingSlackMessage} message
+ * @returns {boolean}
+ */
+function isSummaryTrigger(message) {
+  return Boolean(
+    isThreadSummaryRequest(message.text) ||
+    (message.thread_ts && isBareSummaryRequest(message.text))
+  );
+}
+
+/**
+ * @param {{
+ *   deps: AppDeps,
+ *   client: SlackSummaryClient,
+ *   context: SlackContext,
+ *   channel: string | undefined,
+ *   threadTs: string | undefined,
+ * }} params
+ * @returns {StreamFactory | null}
+ */
+function makeDmStreamFactory({ deps, client, context, channel, threadTs }) {
+  const chatStream = client.chatStream;
+  if (!deps.streamReplies || !chatStream || !channel) return null;
+  return () =>
+    chatStream.call(client, {
+      channel,
+      thread_ts: threadTs,
+      recipient_team_id: context.teamId ?? context.enterpriseId,
+      recipient_user_id: context.userId,
+      buffer_size: STREAM_BUFFER_SIZE,
+    });
+}
+
+/**
+ * Handle channel-wide canned trigger phrases. Returns true if a trigger matched.
+ * @param {{
+ *   message: IncomingSlackMessage,
+ *   say: SayFn,
+ *   app: SlackAppLike,
+ *   botToken: string | undefined,
+ * }} params
+ * @returns {Promise<boolean>}
+ */
+async function handleCannedTrigger({ message, say, app, botToken }) {
+  if (isLoveYou(message.text)) {
+    await say('I know.');
+    return true;
+  }
+
+  if (isPodBayDoor(message.text)) {
+    // This branch makes a live users.info call — the only canned response
+    // that does I/O. Guard it so a transient Slack API failure can't take
+    // down the handler with an unhandled rejection; fall back to HAL's
+    // canonical "Dave" so the gag still lands.
+    let displayName = 'Dave';
+    try {
+      if (app.client.users && message.user) {
+        const userInfo = await app.client.users.info({ token: botToken, user: message.user });
+        displayName =
+          userInfo.user?.profile?.display_name || userInfo.user?.real_name || displayName;
+      }
+    } catch (err) {
+      console.warn('pod bay: users.info failed, using fallback name:', errorMessage(err));
+    }
+    await say(formatPodBayResponse(displayName));
+    return true;
+  }
+
+  if (isDanceParty(message.text)) {
+    await say(buildDancePartyMessage());
+    return true;
+  }
+
+  if (isTikTok(message.text)) {
+    await say(TIKTOK_BLOCKS);
+    return true;
+  }
+
+  if (isRickroll(message.text)) {
+    await say(RICKROLL_BLOCKS);
+    return true;
+  }
+
+  return false;
+}
+
 // Wire all the Bolt event listeners onto `deps.app`. Pure: takes deps, registers handlers.
 /**
  * @param {AppDeps} deps
@@ -342,44 +429,7 @@ export function registerHandlers(deps) {
       // handler: some bot messages carry bot_profile but no bot_id.
       if (message.bot_profile || message.bot_id) return;
 
-      if (isLoveYou(message.text)) {
-        await say('I know.');
-        return;
-      }
-
-      if (isPodBayDoor(message.text)) {
-        // This branch makes a live users.info call — the only canned response
-        // that does I/O. Guard it so a transient Slack API failure can't take
-        // down the handler with an unhandled rejection; fall back to HAL's
-        // canonical "Dave" so the gag still lands.
-        let displayName = 'Dave';
-        try {
-          if (app.client.users && message.user) {
-            const userInfo = await app.client.users.info({ token: botToken, user: message.user });
-            displayName =
-              userInfo.user?.profile?.display_name || userInfo.user?.real_name || displayName;
-          }
-        } catch (err) {
-          console.warn('pod bay: users.info failed, using fallback name:', errorMessage(err));
-        }
-        await say(formatPodBayResponse(displayName));
-        return;
-      }
-
-      if (isDanceParty(message.text)) {
-        await say(buildDancePartyMessage());
-        return;
-      }
-
-      if (isTikTok(message.text)) {
-        await say(TIKTOK_BLOCKS);
-        return;
-      }
-
-      if (isRickroll(message.text)) {
-        await say(RICKROLL_BLOCKS);
-        return;
-      }
+      if (await handleCannedTrigger({ message, say, app, botToken })) return;
 
       const channelType = message.channel_type;
       if (channelType !== 'im' && channelType !== 'mpim') return;
@@ -389,10 +439,7 @@ export function registerHandlers(deps) {
       // short summarize-shaped message (typos included) from inside a thread.
       // Outside a thread there is nothing to summarize — canned guidance beats
       // letting the LLM improvise a refusal.
-      if (
-        isThreadSummaryRequest(message.text) ||
-        (message.thread_ts && isBareSummaryRequest(message.text))
-      ) {
+      if (isSummaryTrigger(message)) {
         if (!message.thread_ts) {
           await say(THREAD_SUMMARY_GUIDANCE);
           return;
@@ -403,29 +450,23 @@ export function registerHandlers(deps) {
           const obj = typeof payload === 'string' ? { text: payload } : payload;
           return say({ ...obj, thread_ts: threadTs });
         };
-        const chatStream = client.chatStream;
         await runThreadSummary({
           message,
           deps,
           client,
           context,
           say: sayInThread,
-          streamFactory:
-            deps.streamReplies && chatStream && message.channel
-              ? () =>
-                  chatStream.call(client, {
-                    channel: message.channel || '',
-                    thread_ts: threadTs,
-                    recipient_team_id: context.teamId ?? context.enterpriseId,
-                    recipient_user_id: context.userId,
-                    buffer_size: STREAM_BUFFER_SIZE,
-                  })
-              : null,
+          streamFactory: makeDmStreamFactory({
+            deps,
+            client,
+            context,
+            channel: message.channel,
+            threadTs,
+          }),
         });
         return;
       }
 
-      const chatStream = client.chatStream;
       await runChatTurn({
         message,
         say,
@@ -435,17 +476,13 @@ export function registerHandlers(deps) {
         // with invalid_thread_ts — verified live), so DM streams are rooted at
         // the user's message; replies inside that thread keep streaming there.
         // If Slack still refuses, the sink falls back to a flat say().
-        streamFactory:
-          deps.streamReplies && chatStream && message.channel
-            ? () =>
-                chatStream.call(client, {
-                  channel: message.channel || '',
-                  thread_ts: message.thread_ts || message.ts,
-                  recipient_team_id: context.teamId ?? context.enterpriseId,
-                  recipient_user_id: context.userId,
-                  buffer_size: STREAM_BUFFER_SIZE,
-                })
-            : null,
+        streamFactory: makeDmStreamFactory({
+          deps,
+          client,
+          context,
+          channel: message.channel,
+          threadTs: message.thread_ts || message.ts,
+        }),
       });
     }
   );
@@ -504,10 +541,7 @@ export function registerHandlers(deps) {
         return;
       }
 
-      if (
-        isThreadSummaryRequest(message.text) ||
-        (message.thread_ts && isBareSummaryRequest(message.text))
-      ) {
+      if (isSummaryTrigger(message)) {
         await runThreadSummary({
           message,
           deps,

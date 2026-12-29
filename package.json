@@ -6,11 +6,22 @@
   "type": "module",
   "scripts": {
     "start": "node app.js",
+    "prepare": "husky",
     "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-exclude=\"test/**\" --test-coverage-lines=90 --test-coverage-branches=85 --test-coverage-functions=90",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:dead-code": "knip"
+  },
+  "lint-staged": {
+    "*.js": [
+      "eslint --max-warnings 0"
+    ],
+    "*.{json,md,yml,yaml}": [
+      "prettier --check"
+    ]
   },
   "repository": {
     "type": "git",
@@ -36,6 +47,9 @@
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.6",
     "globals": "^17.11.0",
+    "husky": "^9.1.7",
+    "knip": "^6.59.0",
+    "lint-staged": "^16.4.0",
     "prettier": "^3.9.6",
     "typescript": "^7.1.2"
   },

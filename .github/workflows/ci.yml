@@ -35,8 +35,11 @@ jobs:
       - name: Run type checker
         run: npm run typecheck
 
-      - name: Run tests
-        run: npm test
+      - name: Check dead code and unused dependencies
+        run: npm run check:dead-code
+
+      - name: Run tests with coverage thresholds
+        run: npm run test:coverage
 
       - name: Syntax-check sources
         run: |

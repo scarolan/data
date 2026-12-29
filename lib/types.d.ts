@@ -1,5 +1,5 @@
 import type { ChatRequest, ChatResponse } from 'ollama';
-import type { WebClient } from '@slack/web-api';
+import type { App } from '@slack/bolt';
 
 export interface ImageAttachment {
   mimeType: string;
@@ -197,7 +197,7 @@ export interface SlackReactionClient {
 }
 
 export interface SlackAppLike {
-  client: SlackReactionClient | WebClient;
+  client: SlackReactionClient | App['client'];
   message(...args: unknown[]): void;
   command(name: string | RegExp, ...listeners: unknown[]): void;
   start(port: number | string): Promise<unknown>;

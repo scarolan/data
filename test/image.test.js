@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 
-import { generateImage } from '../lib/image.js';
+import { generateImage, SLACK_FILE_SIZE_WARN_BYTES } from '../lib/image.js';
 
 /** @typedef {import('../lib/types.js').GeminiGenerateContentRequest} GeminiGenerateContentRequest */
 /** @typedef {import('../lib/types.js').GeminiGenerateContentResponse} GeminiGenerateContentResponse */
@@ -82,4 +82,20 @@ test('generateImage throws a generic error when the response has no parts at all
     () => generateImage('cat', { client, model: 'gemini-3.1-flash-image' }),
     /invalid response/
   );
+});
+
+test('generateImage warns when the generated image exceeds SLACK_FILE_SIZE_WARN_BYTES', async (t) => {
+  /** @type {string[]} */
+  const warnings = [];
+  t.mock.method(console, 'warn', (/** @type {unknown[]} */ ...args) => {
+    warnings.push(args.join(' '));
+  });
+  const large = Buffer.alloc(SLACK_FILE_SIZE_WARN_BYTES + 1, 1);
+  const client = makeFakeGemini(makeImageResponse(large.toString('base64')));
+  const buf = await generateImage('giant starship', {
+    client,
+    model: 'gemini-3.1-flash-image',
+  });
+  assert.strictEqual(buf.length, SLACK_FILE_SIZE_WARN_BYTES + 1);
+  assert.ok(warnings.some((w) => /very large/i.test(w)));
 });
