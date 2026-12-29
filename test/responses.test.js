@@ -182,7 +182,9 @@ test('formatDadJoke appends the punchline emoji and respects rng for zinger', ()
 });
 
 test('fetchDadJoke uses the injected fetch and returns the joke text', async () => {
+  /** @type {Array<{ url: string, opts?: { headers?: Record<string, string> } }>} */
   const calls = [];
+  /** @type {import('../lib/types.js').FetchLike} */
   const fakeFetch = async (url, opts) => {
     calls.push({ url, opts });
     return { text: async () => 'a fake dad joke' };
@@ -191,5 +193,5 @@ test('fetchDadJoke uses the injected fetch and returns the joke text', async () 
   assert.strictEqual(joke, 'a fake dad joke');
   assert.strictEqual(calls.length, 1);
   assert.match(calls[0].url, /icanhazdadjoke/);
-  assert.strictEqual(calls[0].opts.headers.Accept, 'text/plain');
+  assert.strictEqual(calls[0].opts?.headers?.Accept, 'text/plain');
 });

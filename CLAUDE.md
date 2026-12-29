@@ -15,6 +15,7 @@ npm test         # Run tests (node --test)
 npm run lint     # Check code style
 npm run lint:fix # Auto-fix linting issues
 npm run format   # Format with Prettier
+npm run typecheck # Run TypeScript static type checks (tsc --noEmit)
 ```
 
 ## Architecture

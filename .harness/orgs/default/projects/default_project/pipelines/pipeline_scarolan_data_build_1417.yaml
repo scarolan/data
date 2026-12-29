@@ -30,6 +30,13 @@ pipeline:
               image: node:22-alpine
             shell: sh
             script: npm run lint
+        - name: Type Check
+          id: typecheck
+          run:
+            container:
+              image: node:22-alpine
+            shell: sh
+            script: npm run typecheck
         - name: Run Tests
           id: run_tests
           run-test:

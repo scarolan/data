@@ -3,11 +3,19 @@ import assert from 'node:assert';
 
 import { generateImage } from '../lib/image.js';
 
+/** @typedef {import('../lib/types.js').GeminiGenerateContentRequest} GeminiGenerateContentRequest */
+/** @typedef {import('../lib/types.js').GeminiGenerateContentResponse} GeminiGenerateContentResponse */
+
+/**
+ * @param {GeminiGenerateContentResponse | Error} response
+ */
 function makeFakeGemini(response) {
+  /** @type {GeminiGenerateContentRequest[]} */
   const calls = [];
   return {
     calls,
     models: {
+      /** @param {GeminiGenerateContentRequest} req */
       async generateContent(req) {
         calls.push(req);
         if (response instanceof Error) throw response;
@@ -17,6 +25,10 @@ function makeFakeGemini(response) {
   };
 }
 
+/**
+ * @param {string} base64
+ * @returns {GeminiGenerateContentResponse}
+ */
 function makeImageResponse(base64) {
   return {
     candidates: [{ content: { parts: [{ inlineData: { data: base64, mimeType: 'image/png' } }] } }],

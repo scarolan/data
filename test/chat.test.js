@@ -3,28 +3,46 @@ import assert from 'node:assert';
 
 import { handleMessage, clearHistory } from '../lib/chat.js';
 
+/** @typedef {import('../lib/types.js').ChatMessage} ChatMessage */
+/** @typedef {import('../lib/types.js').DeltaHandler} DeltaHandler */
+
 // Minimal in-memory convoStore that quacks like Keyv (async get/set/delete).
+/**
+ * @param {Record<string, ChatMessage[]>} [initial]
+ */
 function makeFakeConvoStore(initial = {}) {
+  /** @type {Map<string, ChatMessage[]>} */
   const data = new Map(Object.entries(initial));
   return {
     data,
+    /** @param {string} key */
     async get(key) {
       return data.get(key);
     },
+    /**
+     * @param {string} key
+     * @param {ChatMessage[]} value
+     */
     async set(key, value) {
       data.set(key, value);
       return true;
     },
+    /** @param {string} key */
     async delete(key) {
       return data.delete(key);
     },
   };
 }
 
+/**
+ * @param {{ reply?: string, shouldThrow?: Error | null }} [options]
+ */
 function makeFakeChat({ reply = 'pong', shouldThrow = null } = {}) {
+  /** @type {Array<{ messages: ChatMessage[] }>} */
   const calls = [];
   return {
     calls,
+    /** @param {{ messages: ChatMessage[] }} params */
     async chat({ messages }) {
       calls.push({ messages });
       if (shouldThrow) throw shouldThrow;
@@ -60,6 +78,7 @@ test('handleMessage persists per-user history across calls', async () => {
   ]);
 
   const stored = await convoStore.get('convo:U1');
+  assert.ok(stored);
   assert.strictEqual(stored.length, 4);
   assert.strictEqual(stored[3].content, 'hi back');
 });
@@ -83,6 +102,7 @@ test('handleMessage trims history to the configured limit', async () => {
   }
 
   const stored = await convoStore.get('convo:U1');
+  assert.ok(stored);
   assert.strictEqual(stored.length, 4);
   assert.strictEqual(stored[0].content, 'msg 3');
   assert.strictEqual(stored[2].content, 'msg 4');
@@ -141,7 +161,9 @@ test('handleMessage serializes concurrent turns from the same user (no lost writ
   // interleave: both calls would read empty history and the second set() would
   // clobber the first turn, leaving only 2 entries instead of 4.
   const chat = {
+    /** @type {string[][]} */
     calls: [],
+    /** @param {{ messages: ChatMessage[] }} params */
     async chat({ messages }) {
       this.calls.push(messages.map((m) => m.content));
       await Promise.resolve();
@@ -158,6 +180,7 @@ test('handleMessage serializes concurrent turns from the same user (no lost writ
   ]);
 
   const stored = await convoStore.get('convo:U1');
+  assert.ok(stored);
   assert.strictEqual(stored.length, 4);
   assert.deepStrictEqual(
     stored.map((m) => m.content),
@@ -209,13 +232,16 @@ test('handleMessage does not persist or post an empty reply', async () => {
 // Fake adapter with both chat() and chatStream(); chatStream pushes the reply
 // through onDelta in two chunks (or throws mid-stream when told to).
 function makeFakeStreamingChat({ reply = 'streamed pong', failMidStream = false } = {}) {
+  /** @type {Array<{ via: 'chat' | 'chatStream', messages: ChatMessage[] }>} */
   const calls = [];
   return {
     calls,
+    /** @param {{ messages: ChatMessage[] }} params */
     async chat({ messages }) {
       calls.push({ via: 'chat', messages });
       return { text: reply };
     },
+    /** @param {{ messages: ChatMessage[], onDelta: DeltaHandler }} params */
     async chatStream({ messages, onDelta }) {
       calls.push({ via: 'chatStream', messages });
       const mid = Math.ceil(reply.length / 2);
@@ -230,6 +256,7 @@ function makeFakeStreamingChat({ reply = 'streamed pong', failMidStream = false 
 test('handleMessage streams via chatStream when onDelta is provided, and persists history', async () => {
   const chat = makeFakeStreamingChat({ reply: 'streamed pong' });
   const convoStore = makeFakeConvoStore();
+  /** @type {string[]} */
   const deltas = [];
 
   const result = await handleMessage(
@@ -271,6 +298,7 @@ test('handleMessage uses plain chat() when the adapter has no chatStream', async
 test('handleMessage reports streamed:false on a mid-stream error and does not persist', async () => {
   const convoStore = makeFakeConvoStore({ 'convo:U1': [{ role: 'user', content: 'prior' }] });
   const chat = makeFakeStreamingChat({ failMidStream: true });
+  /** @type {string[]} */
   const deltas = [];
 
   const result = await handleMessage(

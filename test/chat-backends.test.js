@@ -3,12 +3,24 @@ import assert from 'node:assert';
 
 import { makeOllamaChat, makeGeminiChat } from '../lib/chat-backends.js';
 
+/** @typedef {import('ollama').ChatRequest} OllamaChatRequest */
+/** @typedef {import('../lib/types.js').GeminiClientLike} GeminiClientLike */
+/** @typedef {import('../lib/types.js').GeminiGenerateContentRequest} GeminiGenerateContentRequest */
+/** @typedef {import('../lib/types.js').GeminiGenerateContentResponse} GeminiGenerateContentResponse */
+/** @typedef {import('../lib/types.js').OllamaChatResponse} OllamaChatResponse */
+/** @typedef {import('../lib/types.js').OllamaClientLike} OllamaClientLike */
+
 // --- Ollama --------------------------------------------------------------
 
+/**
+ * @param {OllamaChatResponse | Error | ((req: OllamaChatRequest) => OllamaChatResponse | Error)} replyOrFn
+ */
 function makeFakeOllama(replyOrFn) {
+  /** @type {OllamaChatRequest[]} */
   const calls = [];
-  return {
+  const client = {
     calls,
+    /** @param {OllamaChatRequest} req */
     async chat(req) {
       calls.push(req);
       const r = typeof replyOrFn === 'function' ? replyOrFn(req) : replyOrFn;
@@ -16,8 +28,15 @@ function makeFakeOllama(replyOrFn) {
       return r;
     },
   };
+  return /** @type {OllamaClientLike & { calls: OllamaChatRequest[] }} */ (
+    /** @type {unknown} */ (client)
+  );
 }
 
+/**
+ * @param {string} content
+ * @returns {OllamaChatResponse}
+ */
 function ollamaReply(content) {
   return { message: { role: 'assistant', content } };
 }
@@ -56,11 +75,7 @@ test('Ollama adapter omits the system message when none is configured', async ()
 });
 
 test('Ollama adapter returns empty string when the response has no content', async () => {
-  const ollama = {
-    async chat() {
-      return { message: { role: 'assistant' } };
-    },
-  };
+  const ollama = makeFakeOllama({ message: { role: 'assistant' } });
   const chat = makeOllamaChat({ model: 'llama3.1', client: ollama });
   const { text } = await chat.chat({ messages: [{ role: 'user', content: 'hi' }] });
   assert.strictEqual(text, '');
@@ -89,7 +104,7 @@ test('Ollama adapter translates images on the user turn to native base64 strings
       },
     ],
   });
-  assert.deepStrictEqual(ollama.calls[0].messages[0], {
+  assert.deepStrictEqual(ollama.calls[0].messages?.[0], {
     role: 'user',
     content: 'what is this?',
     images: ['YWJj', 'eHl6'],
@@ -100,10 +115,15 @@ test('Ollama adapter translates images on the user turn to native base64 strings
 
 // Fake for the streaming path: `chat({stream: true})` resolves to an async
 // iterable of chunk objects, mirroring the ollama npm package.
+/**
+ * @param {string[]} chunks
+ */
 function makeFakeStreamingOllama(chunks) {
+  /** @type {OllamaChatRequest[]} */
   const calls = [];
-  return {
+  const client = {
     calls,
+    /** @param {OllamaChatRequest} req */
     async chat(req) {
       calls.push(req);
       return (async function* () {
@@ -111,12 +131,16 @@ function makeFakeStreamingOllama(chunks) {
       })();
     },
   };
+  return /** @type {OllamaClientLike & { calls: OllamaChatRequest[] }} */ (
+    /** @type {unknown} */ (client)
+  );
 }
 
 test('Ollama chatStream emits deltas via onDelta and returns the full text', async () => {
   const ollama = makeFakeStreamingOllama(['Grea', 'tings, ', 'Captain.']);
   const chat = makeOllamaChat({ model: 'gemma4', systemMessage: 'You are Data.', client: ollama });
 
+  /** @type {string[]} */
   const deltas = [];
   const { text } = await chat.chatStream({
     messages: [{ role: 'user', content: 'hi' }],
@@ -137,6 +161,7 @@ test('Ollama chatStream strips tokenizer artifacts from deltas without trimming 
   const ollama = makeFakeStreamingOllama(['<|begin_of_text|>clean', ' me<|eot_id|>', '', ' ok']);
   const chat = makeOllamaChat({ model: 'gemma4', client: ollama });
 
+  /** @type {string[]} */
   const deltas = [];
   const { text } = await chat.chatStream({
     messages: [{ role: 'user', content: 'hi' }],
@@ -150,15 +175,18 @@ test('Ollama chatStream strips tokenizer artifacts from deltas without trimming 
 });
 
 test('Ollama chatStream propagates mid-stream errors after partial deltas', async () => {
-  const ollama = {
-    async chat() {
-      return (async function* () {
-        yield { message: { content: 'partial' } };
-        throw new Error('stream died');
-      })();
-    },
-  };
+  const ollama = /** @type {OllamaClientLike} */ (
+    /** @type {unknown} */ ({
+      async chat() {
+        return (async function* () {
+          yield { message: { content: 'partial' } };
+          throw new Error('stream died');
+        })();
+      },
+    })
+  );
   const chat = makeOllamaChat({ model: 'gemma4', client: ollama });
+  /** @type {string[]} */
   const deltas = [];
   await assert.rejects(
     () =>
@@ -173,11 +201,16 @@ test('Ollama chatStream propagates mid-stream errors after partial deltas', asyn
 
 // --- Gemini --------------------------------------------------------------
 
+/**
+ * @param {GeminiGenerateContentResponse | Error | ((req: GeminiGenerateContentRequest) => GeminiGenerateContentResponse | Error)} replyOrFn
+ */
 function makeFakeGeminiClient(replyOrFn) {
+  /** @type {GeminiGenerateContentRequest[]} */
   const calls = [];
   return {
     calls,
     models: {
+      /** @param {GeminiGenerateContentRequest} req */
       async generateContent(req) {
         calls.push(req);
         const r = typeof replyOrFn === 'function' ? replyOrFn(req) : replyOrFn;
@@ -244,7 +277,9 @@ test('Gemini adapter translates images on the user turn to inlineData parts', as
       },
     ],
   });
-  assert.deepStrictEqual(client.calls[0].contents[0], {
+  const contents = client.calls[0].contents;
+  assert.ok(Array.isArray(contents));
+  assert.deepStrictEqual(contents[0], {
     role: 'user',
     parts: [
       { text: 'what is this?' },
@@ -260,7 +295,9 @@ test('Gemini adapter accepts an image-only user turn (no text part)', async () =
   await chat.chat({
     messages: [{ role: 'user', content: '', images: [{ mimeType: 'image/png', data: 'YWJj' }] }],
   });
-  assert.deepStrictEqual(client.calls[0].contents[0].parts, [
+  const contents = client.calls[0].contents;
+  assert.ok(Array.isArray(contents));
+  assert.deepStrictEqual(contents[0].parts, [
     { inlineData: { mimeType: 'image/png', data: 'YWJj' } },
   ]);
 });
@@ -268,9 +305,14 @@ test('Gemini adapter accepts an image-only user turn (no text part)', async () =
 // --- Gemini streaming ------------------------------------------------------
 
 test('Gemini chatStream emits deltas via onDelta and returns the full text', async () => {
+  /** @type {GeminiGenerateContentRequest[]} */
   const calls = [];
+  /** @type {GeminiClientLike} */
   const client = {
     models: {
+      async generateContent() {
+        return { text: '' };
+      },
       async generateContentStream(req) {
         calls.push(req);
         return (async function* () {
@@ -287,6 +329,7 @@ test('Gemini chatStream emits deltas via onDelta and returns the full text', asy
     systemMessage: 'You are Data.',
   });
 
+  /** @type {string[]} */
   const deltas = [];
   const { text } = await chat.chatStream({
     messages: [{ role: 'user', content: 'hi' }],
