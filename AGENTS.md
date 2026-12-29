@@ -20,6 +20,7 @@ Tests: `node --test` under `test/`.
 
 - **Mocking the external services (Ollama/Gemini, Slack/Bolt) is REQUIRED and strictly necessary here.** They need network access and credentialed calls that cannot run in the sandbox, so unit tests MUST mock those boundaries. This is the justified exception to the general "test real code paths, not mocks" guidance — mock _only_ the external clients, and test all real internal logic directly.
 - **Tests must pass with no secrets set** (no `SLACK_*` / `GEMINI_API_KEY` required).
+- **Local interactive QA without secrets:** run `npm run qa:smoke` for an automated 6-scenario end-to-end pass through `registerHandlers()` with mock Slack/LLM and real in-memory `Keyv`, or `npm run qa:local` (interactive REPL or piped stdin).
 - **Redis:** prefer mocking Keyv/Redis in unit tests. If a test genuinely needs a live store, run a **local** Redis only (`redis-server --daemonize yes`, `REDIS_URL=redis://localhost:6379`). **Never** connect to a remote/production Redis.
 - Run tests **non-interactively** (`node --test`; never watch mode).
 - After editing a source file, verify syntax (`node --check <file>`). Don't leave half-replaced code.

@@ -103,6 +103,25 @@ npm run start
 
 ### 4. Test
 
+#### Local interactive QA (no Slack workspace or secrets required)
+
+You can exercise the real Bolt message, mention, streaming, thread summary, `/image`, and `/forget` handlers locally using an in-memory Keyv store and mock Slack/LLM adapters:
+
+```zsh
+# Run the automated end-to-end QA smoke suite (6 scenarios)
+npm run qa:smoke
+
+# Start an interactive local QA session (type "help" for commands)
+npm run qa:local
+
+# Optional: pipe commands non-interactively
+printf 'channel i love you\ndm hello\n/forget\nquit\n' | npm run qa:local
+```
+
+Add `--no-stream` to test whole-message replies or `--live-ollama` to point the local QA harness at a running Ollama instance while keeping Slack and Redis mocked.
+
+#### Live Slack workspace test
+
 Go to the installed workspace and DM your new bot, or `@`-mention it in a channel.
 
 Direct mention example (in a channel or DM):
@@ -147,7 +166,9 @@ When using the `/image` slash command:
 | GEMINI_CHAT_MODEL   | No       | Gemini chat model (default: `gemini-3-flash-latest`)        |
 | GEMINI_IMAGE_MODEL  | No       | Override the default image model                            |
 | BOT_PERSONALITY     | No       | Custom personality prompt for your bot                      |
+| STREAM_REPLIES      | No       | Stream replies token-by-token (`true` default, `false` off) |
 | REDIS_URL           | No       | Custom Redis URL (default: `redis://localhost:6379`)        |
 | MEMORY_TTL_HOURS    | No       | Conversation memory lifetime in hours (default: 24)         |
+| LOG_LEVEL           | No       | Structured JSON log level via `pino` (default: `info`)      |
 
 See `.env.example` for a copy-pasteable template.

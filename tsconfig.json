@@ -14,6 +14,13 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["app.js", "lib/**/*.js", "lib/**/*.d.ts", "test/**/*.js", "eslint.config.js"],
+  "include": [
+    "app.js",
+    "lib/**/*.js",
+    "lib/**/*.d.ts",
+    "scripts/**/*.js",
+    "test/**/*.js",
+    "eslint.config.js"
+  ],
   "exclude": ["node_modules", "coverage", "dist"]
 }
