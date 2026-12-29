@@ -1,0 +1,27 @@
+# Automated dependency updates with a 7-day cooldown before adopting new
+# releases to reduce exposure to newly published supply-chain compromises.
+version: 2
+updates:
+  - package-ecosystem: 'npm'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+    open-pull-requests-limit: 10
+    cooldown:
+      default-days: 7
+    labels:
+      - 'dependencies'
+      - 'javascript'
+
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    labels:
+      - 'dependencies'
+      - 'area:ci'
