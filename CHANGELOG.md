@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.5.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.4.0...data-bolt-js-slack-chatbot-v2.5.0) (2026-12-30)
+
+
+### Features
+
+* add precision probability estimator for odds queries ([b0a499f](https://github.com/scarolan/data/commit/b0a499f399289f016e98d5bf10536ae12eb551b9)), closes [#75](https://github.com/scarolan/data/issues/75)
+* enable Slack App Home tab dashboard ([0a5b880](https://github.com/scarolan/data/commit/0a5b8805b0d2b06852142daeb87359cd43cacec1)), closes [#68](https://github.com/scarolan/data/issues/68)
+
 ## [2.4.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.3.0...data-bolt-js-slack-chatbot-v2.4.0) (2026-12-30)
 
 
