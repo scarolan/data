@@ -21,6 +21,12 @@ import { CircuitBreaker } from './lib/resilience.js';
 import { summarizeThread } from './lib/summarize.js';
 import { withTraceContext } from './lib/trace.js';
 import {
+  createMemoryTriviaStore,
+  handleTriviaMention,
+  isTriviaRequest,
+  registerTriviaHandlers,
+} from './lib/trivia.js';
+import {
   ASIMOV_RULES,
   IMAGE_REQUEST_GUIDANCE,
   RED_ALERT_BLOCKS,
@@ -490,6 +496,63 @@ function traced(handler, fn) {
   return (args) => withTraceContext({ handler }, () => fn(args));
 }
 
+/**
+ * Handle built-in direct-mention commands (`help`, `the rules`, `trivia`, `dad joke`).
+ * Returns true if the mention was handled and should not fall through to the LLM.
+ * @param {{
+ *   message: IncomingSlackMessage,
+ *   sayInThread: SayFn,
+ *   botName: string,
+ *   triviaStore: import('./lib/types.js').KeyValueStore,
+ * }} params
+ * @returns {Promise<boolean>}
+ */
+async function handleMentionCommand({ message, sayInThread, botName, triviaStore }) {
+  if (isHelpRequest(message.text)) {
+    await sayInThread(buildHelpText(botName));
+    return true;
+  }
+
+  if (isTheRules(message.text)) {
+    await sayInThread(ASIMOV_RULES);
+    return true;
+  }
+
+  if (isTriviaRequest(message.text)) {
+    await handleTriviaMention({
+      text: message.text,
+      channelId: message.channel || 'unknown',
+      userId: message.user || 'unknown',
+      say: sayInThread,
+      store: triviaStore,
+    });
+    return true;
+  }
+
+  if (message.text && /\bdad\s*joke\b/i.test(message.text)) {
+    try {
+      const joke = await fetchDadJoke(fetch, DEFAULT_RETRY_OPTIONS);
+      const { joke: jokeText, zinger } = formatDadJoke(joke);
+      await sayInThread(jokeText);
+      if (zinger) {
+        // Fire-and-forget the zinger after a beat for comedic timing — don't
+        // hold the handler open for 10s waiting on it. Errors are logged only.
+        setTimeout(() => {
+          sayInThread(zinger).catch((err) =>
+            logger.error({ err, channel: message.channel }, 'Failed to post dad joke zinger')
+          );
+        }, 10000);
+      }
+    } catch (error) {
+      logger.error({ err: error, channel: message.channel }, 'Failed to fetch or post dad joke');
+      await sayInThread(GENERIC_ERROR_TEXT);
+    }
+    return true;
+  }
+
+  return false;
+}
+
 // Wire all the Bolt event listeners onto `deps.app`. Pure: takes deps, registers handlers.
 /**
  * @param {AppDeps} deps
@@ -500,6 +563,7 @@ export function registerHandlers(deps) {
   // directly by the handlers below.
   const { app, convoStore, geminiClient, geminiImageModel, botName, botToken } = deps;
   const imageBreaker = deps.imageBreaker || new CircuitBreaker({ name: 'gemini-image' });
+  const triviaStore = deps.triviaStore || createMemoryTriviaStore();
 
   app.message(
     traced(
@@ -605,37 +669,14 @@ export function registerHandlers(deps) {
           return say({ ...obj, thread_ts: threadTs });
         };
 
-        if (isHelpRequest(message.text)) {
-          await sayInThread(buildHelpText(botName || 'Data'));
-          return;
-        }
-
-        if (isTheRules(message.text)) {
-          await sayInThread(ASIMOV_RULES);
-          return;
-        }
-
-        if (message.text && /\bdad\s*joke\b/i.test(message.text)) {
-          try {
-            const joke = await fetchDadJoke(fetch, DEFAULT_RETRY_OPTIONS);
-            const { joke: jokeText, zinger } = formatDadJoke(joke);
-            await sayInThread(jokeText);
-            if (zinger) {
-              // Fire-and-forget the zinger after a beat for comedic timing — don't
-              // hold the handler open for 10s waiting on it. Errors are logged only.
-              setTimeout(() => {
-                sayInThread(zinger).catch((err) =>
-                  logger.error({ err, channel: message.channel }, 'Failed to post dad joke zinger')
-                );
-              }, 10000);
-            }
-          } catch (error) {
-            logger.error(
-              { err: error, channel: message.channel },
-              'Failed to fetch or post dad joke'
-            );
-            await sayInThread(GENERIC_ERROR_TEXT);
-          }
+        if (
+          await handleMentionCommand({
+            message,
+            sayInThread,
+            botName: botName || 'Data',
+            triviaStore,
+          })
+        ) {
           return;
         }
 
@@ -803,6 +844,8 @@ export function registerHandlers(deps) {
       }
     )
   );
+
+  registerTriviaHandlers({ app, triviaStore, traced });
 }
 
 /**

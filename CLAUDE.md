@@ -42,6 +42,8 @@ lib/
   chat.js                  # handleMessage — backend-agnostic, history in convoStore
   chat-backends.js         # makeOllamaChat() / makeGeminiChat() adapter factories
   summarize.js             # summarizeThread — fetch + transcript + one-shot LLM briefing
+  trivia.js                # /trivia & @Data trivia game engine, LCARS Block Kit cards, Redis leaderboard
+  trivia-bank.js           # Curated 75-question trivia bank (Star Trek, deep cuts, sci-fi, tech)
   image.js                 # generateImage via Gemini (client + model injected)
   logger.js                # Structured pino JSON logger with field redaction & secret scrubbing
   qa-harness.js            # Mock Slack/LLM/Keyv local interactive QA harness & smoke suite
@@ -95,6 +97,7 @@ Pick the backend with `CHAT_BACKEND=ollama|gemini`. System message is bound at a
 3. **Slash commands**
    - `app.command('/image')` — Image generation via Gemini
    - `app.command('/forget')` — Wipe the invoking user's conversation history (calls `clearHistory`)
+   - `app.command('/trivia')` — Interactive LCARS trivia mini-game (`trek`, `deep-cuts`, `scifi`, `tech`, `scores`) with Block Kit A/B/C/D buttons and Redis leaderboard (also invokable via `@Data trivia`)
 
 ## Environment Variables
 

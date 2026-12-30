@@ -201,10 +201,38 @@ export interface SlackReactionClient {
   };
 }
 
+export interface KeyValueStore {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: unknown, ttl?: number): Promise<unknown>;
+  delete(key: string): Promise<boolean>;
+  disconnect?(): Promise<unknown>;
+}
+
+export interface SlackActionArgs {
+  ack: () => Promise<void>;
+  action: {
+    action_id?: string;
+    value?: string;
+  };
+  body: {
+    user?: { id?: string };
+    channel?: { id?: string };
+    message?: { ts?: string; thread_ts?: string };
+  };
+  respond: (payload: SlackRespondPayload) => Promise<unknown>;
+  client: {
+    chat?: {
+      postMessage(args: Record<string, unknown>): Promise<unknown>;
+      update(args: Record<string, unknown>): Promise<unknown>;
+    };
+  };
+}
+
 export interface SlackAppLike {
   client: SlackReactionClient | App['client'];
   message(...args: unknown[]): void;
   command(name: string | RegExp, ...listeners: unknown[]): void;
+  action?(actionId: string | RegExp, ...listeners: unknown[]): void;
   start(port: number | string): Promise<unknown>;
   stop(...args: unknown[]): Promise<unknown>;
 }
@@ -218,6 +246,7 @@ export interface SlackCommandPayload {
 export interface SlackRespondPayload {
   text: string;
   blocks?: unknown[];
+  attachments?: unknown[];
   response_type?: 'ephemeral' | 'in_channel';
   replace_original?: boolean;
 }
@@ -233,6 +262,10 @@ export interface SlackFileUploadClient {
       initial_comment: string;
       alt_text: string;
     }): Promise<unknown>;
+  };
+  chat?: {
+    postMessage(args: Record<string, unknown>): Promise<unknown>;
+    update(args: Record<string, unknown>): Promise<unknown>;
   };
 }
 
@@ -252,6 +285,7 @@ export interface AppDeps {
   app: SlackAppLike;
   chat: ChatAdapter;
   convoStore: ConvoStore;
+  triviaStore?: KeyValueStore;
   geminiClient: GeminiClientLike | null;
   geminiImageModel: string;
   imageBreaker?: CircuitBreakerLike;
