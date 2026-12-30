@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.4.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.3.0...data-bolt-js-slack-chatbot-v2.4.0) (2026-12-30)
+
+
+### Features
+
+* add interactive LCARS Star Trek & tech trivia game (/trivia) ([#79](https://github.com/scarolan/data/issues/79)) ([51b32d0](https://github.com/scarolan/data/commit/51b32d0b60d6bfbbc8fac091a8af91d5a57625f9)), closes [#77](https://github.com/scarolan/data/issues/77)
+* add Star Trek LCARS Block Kit triggers and rare Lore easter egg ([9e36955](https://github.com/scarolan/data/commit/9e36955addd645dd67e9ae54a46c421467a76841)), closes [#76](https://github.com/scarolan/data/issues/76)
+
+
+### Bug Fixes
+
+* harden chat, streaming, mentions, summarization, and shutdown resilience ([ab5762c](https://github.com/scarolan/data/commit/ab5762c234100d08154df61581763190c9b936ca))
+
 ## [2.3.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.2.0...data-bolt-js-slack-chatbot-v2.3.0) (2026-12-29)
 
 
