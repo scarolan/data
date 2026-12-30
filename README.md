@@ -130,11 +130,14 @@ Direct mention example (in a channel or DM):
 @Data help
 ```
 
-Slash command example (image generation):
+Slash command examples:
 
 ```text
 /image An image of Lt. Commander Data and his cat
+/trivia deep-cuts
 ```
+
+You can also start a trivia round or check the channel leaderboard with `@Data trivia` or `@Data trivia scores` (categories: `trek`, `deep-cuts`, `scifi`, `tech`, or `mix`).
 
 ### 5. Deploy & Operate
 

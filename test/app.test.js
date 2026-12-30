@@ -700,7 +700,36 @@ test('registerHandlers registers message, mention and slash command listeners', 
   const { app } = setupHandlers();
   assert.strictEqual(typeof app.handlers.message, 'function');
   assert.strictEqual(typeof app.handlers.mention, 'function');
-  assert.deepStrictEqual(Object.keys(app.handlers.commands).sort(), ['/forget', '/image']);
+  assert.deepStrictEqual(Object.keys(app.handlers.commands).sort(), [
+    '/forget',
+    '/image',
+    '/trivia',
+  ]);
+});
+
+test('mention handler starts in-thread trivia round and shows scores for @Data trivia', async () => {
+  const { app } = setupHandlers();
+  assert.ok(app.handlers.mention);
+
+  const { say: sayRound, args: roundArgs } = messageArgs({
+    ...baseMessage,
+    channel_type: 'channel',
+    text: '<@B1> trivia deep-cuts',
+  });
+  await app.handlers.mention(roundArgs);
+  assert.strictEqual(sayRound.calls.length, 1);
+  const roundPayload = asPayloadObj(sayRound.calls[0]);
+  assert.match(roundPayload.text || '', /LCARS Trivia/);
+  assert.strictEqual(roundPayload.thread_ts, '111.222');
+
+  const { say: sayScores, args: scoreArgs } = messageArgs({
+    ...baseMessage,
+    channel_type: 'channel',
+    text: '<@B1> trivia scores',
+  });
+  await app.handlers.mention(scoreArgs);
+  assert.strictEqual(sayScores.calls.length, 1);
+  assert.match(asPayloadObj(sayScores.calls[0]).text || '', /trivia scores/i);
 });
 
 test('message handler ignores undefined, bot-mentioning, subtype and bot messages', async () => {
