@@ -41,6 +41,7 @@ lib/
   responses.js             # Pure trigger-word matchers, help text, dad joke, Asimov rules
   chat.js                  # handleMessage — backend-agnostic, history in convoStore
   chat-backends.js         # makeOllamaChat() / makeGeminiChat() adapter factories
+  stream-sink.js           # makeStreamSink (native thread stream) & makeFlatStreamSink (flat DM post+update)
   summarize.js             # summarizeThread — fetch + transcript + one-shot LLM briefing
   trivia.js                # /trivia & @Data trivia game engine, LCARS Block Kit cards, Redis leaderboard
   trivia-bank.js           # Curated 75-question trivia bank (Star Trek, deep cuts, sci-fi, tech)
@@ -148,16 +149,20 @@ While Data is thinking, the bot adds a `:brain:` reaction to the user's message 
 
 ## Thread-aware replies
 
-Channel @-mentions reply in-thread: if the mention is inside an existing thread, the reply continues that thread; otherwise a new thread is started rooted at the mention. Tool side effects (image uploads, joke posts) also land in-thread. DMs reply flat as before.
+- **Channels (`@Data`) and group DMs (`mpim`):** Reply in-thread — if the message is inside an existing thread, continue that thread; otherwise start a new thread rooted at the message.
+- **1:1 DMs (`im`):** Top-level DMs stay flat (even when `@Data` is mentioned). If the user explicitly replies inside a DM thread (`message.thread_ts` is set), Data stays in that thread.
 
 ## Streaming replies
 
-LLM replies stream into Slack token-by-token via `chat.startStream`/`appendStream`/`stopStream` (only needs `chat:write`; appendStream is rate-limit Tier 4 and the buffer flushes every ~256 chars). The plumbing:
+LLM replies stream into Slack as they generate, using native `chat.startStream`/`appendStream`/`stopStream` in threaded surfaces and `chat.postMessage` + throttled `chat.update` in flat 1:1 DMs (both only need `chat:write`). The plumbing:
 
 - Adapters in `lib/chat-backends.js` expose `chatStream({ messages, onDelta })` (Ollama `stream: true`, Gemini `generateContentStream`); `onDelta` is awaited per chunk so a slow Slack append backpressures the model stream. Both still resolve `{ text }` with the full reply, so history persistence in `handleMessage` is unchanged.
 - `handleMessage` accepts an optional `onDelta` and returns a `streamed` flag: true means the full reply already went through `onDelta`; false means the returned text is a fallback (error/empty) that has NOT reached the stream.
-- `app.js::makeStreamSink` wraps a lazily-created ChatStreamer with graceful degradation: if streaming fails before a message is visible, `runChatTurn` falls back to plain `say()`; if the backend dies mid-stream, the apology is appended as a trailer to the partial message. A turn that errors before producing text never opens a stream.
-- **Slack only streams into threads.** `chat.startStream` without `thread_ts` fails with `invalid_thread_ts` (verified live 2026-08-30; the docs claim it's optional — they lie). Channel @-mentions use Bolt's `sayStream` (same thread `sayInThread` targets); DM/MPIM streams are rooted at the user's message, so streamed DM replies are threaded. If Slack refuses a stream, the sink falls back to a flat `say()` automatically.
+- `lib/stream-sink.js` exposes two sinks behind the same `StreamSink` interface (`active`, `push`, `finish`):
+  - `makeStreamSink` (re-exported from `app.js`) wraps a lazily-created `ChatStreamer` for threaded surfaces (channel `@-mentions`, `mpim` group DMs, and replies inside an existing DM thread).
+  - `makeFlatStreamSink` emulates streaming for top-level 1:1 DMs using `chat.postMessage` + throttled `chat.update` (~450ms interval). Short, fast replies that finish before the initial threshold (64 chars / 250ms) post once via `chat.postMessage` with no `(edited)` marker.
+  - Both degrade gracefully: failures before any message is visible fall back to plain `say()`; mid-stream backend errors after a message is visible append the apology as a trailer.
+- **Why flat DMs don't use `chat.startStream`:** Slack's `chat.startStream` without `thread_ts` fails with `invalid_thread_ts` (verified live 2026-08-30; the docs claim it's optional — they lie). Channel `@-mentions` use Bolt's `sayStream`, while `mpim` and existing DM threads use `client.chatStream` with `thread_ts`.
 - `buffer_size` is 64 (`STREAM_BUFFER_SIZE` in app.js), down from the SDK default 256 — with fast models most replies are under 256 chars, so the default buffer made "streaming" appear as one chunk at stop().
 - Kill switch: `STREAM_REPLIES=false` restores whole-message replies.
 - `setStatus` (assistant loading states) is deliberately not used — it's the Assistant-surface API and the `:brain:` reaction already covers "I'm thinking" (see Reactions UX).

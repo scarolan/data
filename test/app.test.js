@@ -530,8 +530,14 @@ test('runChatTurn tolerates a failing reaction removal', async () => {
 function makeFakeSlackClient({ messages = [], repliesThrows = false } = {}) {
   /** @type {Array<ReturnType<typeof makeFakeStreamer>>} */
   const streams = [];
+  /** @type {Array<{ channel: string, text: string, thread_ts?: string }>} */
+  const posts = [];
+  /** @type {Array<{ channel: string, ts: string, text: string }>} */
+  const updates = [];
   return {
     streams,
+    posts,
+    updates,
     conversations: {
       async replies() {
         if (repliesThrows) throw new Error('channel_not_found');
@@ -542,6 +548,18 @@ function makeFakeSlackClient({ messages = [], repliesThrows = false } = {}) {
       /** @param {{ user: string }} args */
       async info({ user }) {
         return { user: { profile: { display_name: `name-${user}` } } };
+      },
+    },
+    chat: {
+      /** @param {{ channel: string, text: string, thread_ts?: string }} args */
+      async postMessage(args) {
+        posts.push(args);
+        return { ts: `post.${posts.length}`, channel: args.channel };
+      },
+      /** @param {{ channel: string, ts: string, text: string }} args */
+      async update(args) {
+        updates.push(args);
+        return { ok: true, ts: args.ts };
       },
     },
     /** @param {ChatStreamArgs} args */
@@ -880,7 +898,7 @@ test('message handler routes DMs (including file_share) to the chat turn', async
   assert.strictEqual(chat.calls.length, 1);
 });
 
-test('message handler streams DM replies rooted at the user message when enabled', async () => {
+test('message handler streams MPIM replies in-thread rooted at the user message when enabled', async () => {
   const { app } = setupHandlers({
     streamReplies: true,
     chat: makeFakeStreamingChat({ reply: 'Streamed.' }),
@@ -892,6 +910,7 @@ test('message handler streams DM replies rooted at the user message when enabled
 
   assert.strictEqual(say.calls.length, 0);
   assert.strictEqual(client.streams.length, 1);
+  assert.strictEqual(client.posts.length, 0);
   assert.deepStrictEqual(client.streams[0].args, {
     channel: 'C1',
     thread_ts: '111.222',
@@ -899,6 +918,70 @@ test('message handler streams DM replies rooted at the user message when enabled
     recipient_user_id: 'U1',
     buffer_size: 64,
   });
+});
+
+test('message handler replies in-thread for MPIMs even without streaming', async () => {
+  const { app } = setupHandlers({ streamReplies: false });
+  assert.ok(app.handlers.message);
+  const { say, args } = messageArgs({ ...baseMessage, channel_type: 'mpim' });
+  await app.handlers.message(args);
+  assert.deepStrictEqual(say.calls, [{ text: 'Affirmative.', thread_ts: '111.222' }]);
+
+  const guidance = messageArgs({
+    ...baseMessage,
+    channel_type: 'mpim',
+    text: 'summarize this thread',
+  });
+  await app.handlers.message(guidance.args);
+  assert.strictEqual(asPayloadObj(guidance.say.calls[0]).thread_ts, '111.222');
+});
+
+test('message handler streams top-level 1:1 DM replies flat via postMessage/update', async () => {
+  const { app } = setupHandlers({
+    streamReplies: true,
+    chat: makeFakeStreamingChat({ reply: 'Flat DM reply.' }),
+  });
+  assert.ok(app.handlers.message);
+  const client = makeFakeSlackClient();
+  const { say, args } = messageArgs(
+    { ...baseMessage, channel: 'D1', channel_type: 'im' },
+    { client }
+  );
+  await app.handlers.message(args);
+
+  assert.strictEqual(say.calls.length, 0);
+  assert.strictEqual(client.streams.length, 0);
+  assert.deepStrictEqual(client.posts, [{ channel: 'D1', text: 'Flat DM reply.' }]);
+});
+
+test('message handler keeps replies inside an existing 1:1 DM thread', async () => {
+  const { app: streamingApp } = setupHandlers({
+    streamReplies: true,
+    chat: makeFakeStreamingChat({ reply: 'In-thread DM.' }),
+  });
+  assert.ok(streamingApp.handlers.message);
+  const client = makeFakeSlackClient();
+  const streamed = messageArgs(
+    { ...baseMessage, channel: 'D1', channel_type: 'im', thread_ts: '100.0' },
+    { client }
+  );
+  await streamingApp.handlers.message(streamed.args);
+
+  assert.strictEqual(streamed.say.calls.length, 0);
+  assert.strictEqual(client.posts.length, 0);
+  assert.strictEqual(client.streams.length, 1);
+  assert.strictEqual(client.streams[0].args?.thread_ts, '100.0');
+
+  const { app: plainApp } = setupHandlers({ streamReplies: false });
+  assert.ok(plainApp.handlers.message);
+  const plain = messageArgs({
+    ...baseMessage,
+    channel: 'D1',
+    channel_type: 'im',
+    thread_ts: '100.0',
+  });
+  await plainApp.handlers.message(plain.args);
+  assert.deepStrictEqual(plain.say.calls, [{ text: 'Affirmative.', thread_ts: '100.0' }]);
 });
 
 test('message handler gives summary guidance for a DM summary request outside a thread', async () => {
@@ -1127,6 +1210,35 @@ test('mention handler streams chat replies via sayStream when enabled', async ()
   assert.strictEqual(streamer.appends.map((a) => a.markdown_text).join(''), 'Streamed.');
 });
 
+test('mention handler stays flat for top-level 1:1 DM mentions', async () => {
+  const streamer = makeFakeStreamer();
+  const { app } = setupHandlers({
+    streamReplies: true,
+    chat: makeFakeStreamingChat({ reply: 'Flat mention.' }),
+  });
+  assert.ok(app.handlers.mention);
+
+  const client = makeFakeSlackClient();
+  const chatTurn = messageArgs(
+    { ...baseMessage, channel: 'D1', channel_type: 'im', text: '<@B1> hi' },
+    { client }
+  );
+  await app.handlers.mention({ ...chatTurn.args, sayStream: () => streamer });
+  assert.strictEqual(chatTurn.say.calls.length, 0);
+  assert.strictEqual(streamer.appends.length, 0);
+  assert.deepStrictEqual(client.posts, [{ channel: 'D1', text: 'Flat mention.' }]);
+
+  const helpTurn = messageArgs({
+    ...baseMessage,
+    channel: 'D1',
+    channel_type: 'im',
+    text: '<@B1> help',
+  });
+  await app.handlers.mention(helpTurn.args);
+  assert.strictEqual(typeof helpTurn.say.calls[0], 'string');
+  assert.match(String(helpTurn.say.calls[0]), /@Data help/);
+});
+
 test('odds queries stream through both DMs and @-mentions with four-decimal prompt framing', async () => {
   /** @type {ChatMessage[][]} */
   const seen = [];
@@ -1149,7 +1261,7 @@ test('odds queries stream through both DMs and @-mentions with four-decimal prom
   assert.ok(app.handlers.message);
   assert.ok(app.handlers.mention);
 
-  // 1. Streaming DM odds query
+  // 1. Streaming top-level 1:1 DM odds query (flat postMessage, no thread stream)
   const dmClient = makeFakeSlackClient({ messages: threadMessages });
   const dm = messageArgs(
     { ...baseMessage, channel: 'D1', channel_type: 'im', text: 'what are the odds of rain?' },
@@ -1157,8 +1269,10 @@ test('odds queries stream through both DMs and @-mentions with four-decimal prom
   );
   await app.handlers.message(dm.args);
   assert.strictEqual(dm.say.calls.length, 0);
-  assert.strictEqual(dmClient.streams.length, 1);
-  assert.match(dmClient.streams[0].appends.map((a) => a.markdown_text).join(''), /12\.3456%/);
+  assert.strictEqual(dmClient.streams.length, 0);
+  assert.strictEqual(dmClient.posts.length, 1);
+  assert.strictEqual(dmClient.posts[0].thread_ts, undefined);
+  assert.match(dmClient.posts[0].text, /12\.3456%/);
   assert.match(seen[0][0].content, /four decimal places/i);
   const dmHistory = await deps.convoStore.get('convo:U1');
   assert.strictEqual(dmHistory?.[0].content, 'what are the odds of rain?');

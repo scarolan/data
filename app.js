@@ -27,6 +27,7 @@ import {
 import { generateImage } from './lib/image.js';
 import { logger, scrubString } from './lib/logger.js';
 import { CircuitBreaker } from './lib/resilience.js';
+import { makeFlatStreamSink, makeStreamSink } from './lib/stream-sink.js';
 import { summarizeThread } from './lib/summarize.js';
 import { withTraceContext } from './lib/trace.js';
 import {
@@ -87,7 +88,7 @@ import {
 /** @typedef {import('./lib/types.js').StreamFactory} StreamFactory */
 /** @typedef {import('./lib/types.js').StreamSink} StreamSink */
 
-export { generateImage, handleMessage };
+export { generateImage, handleMessage, makeStreamSink };
 
 const THINKING_REACTION = 'brain';
 
@@ -231,72 +232,11 @@ async function extractMessageImages(message, botToken) {
   return out;
 }
 
-// Wrap a lazily-created Slack ChatStreamer (client.chatStream / sayStream) so
-// the chat pipeline can push reply deltas at it without caring whether Slack
-// streaming actually works in this conversation. Degrades gracefully: any
-// failure before a message is visible makes finish() return false, telling the
-// caller to fall back to a plain say(). The streamer is only created on the
-// first delta, so a turn that errors out before producing text never opens a
-// stream.
-/**
- * @param {StreamFactory} createStreamer
- * @returns {StreamSink}
- */
-export function makeStreamSink(createStreamer) {
-  /** @type {SlackStreamer | null} */
-  let streamer = null;
-  let broken = false;
-  let receivedAny = false;
-  return {
-    // True once at least one delta arrived — i.e. reply content exists that
-    // may be (partially) visible in a streamed Slack message.
-    get active() {
-      return receivedAny;
-    },
-    /**
-     * @param {string} delta
-     */
-    async push(delta) {
-      receivedAny = true;
-      if (broken) return;
-      try {
-        streamer = streamer || createStreamer();
-        await streamer.append({ markdown_text: delta });
-      } catch (err) {
-        broken = true;
-        logger.warn({ err }, 'Streaming append failed; falling back to a plain reply');
-      }
-    },
-    // Finalize the stream; `trailer` (optional) is appended before stopping —
-    // used to tack an apology onto a partially-streamed reply. Returns true if
-    // a Slack message ended up posted via the stream, false if the caller
-    // should deliver the reply with say() instead.
-    /**
-     * @param {string} [trailer]
-     */
-    async finish(trailer) {
-      if (!streamer) return false;
-      const activeStreamer = streamer;
-      const visible = () => activeStreamer.ts !== undefined;
-      if (broken && !visible()) return false;
-      try {
-        await activeStreamer.stop(trailer ? { markdown_text: trailer } : undefined);
-        return true;
-      } catch (err) {
-        logger.warn({ err }, 'Streaming stop failed');
-        return visible();
-      }
-    },
-  };
-}
-
 // Shared chat-turn pipeline for both the DM handler and the @-mention handler.
 // Runs the common pre-flight guards (empty message, edits, image-request nudge)
-// then the react → extract-images → handleMessage → reply sequence. The only
-// things that differ between the two call sites are `say` (flat for DMs,
-// in-thread for mentions), the optional `streamFactory` (a () => ChatStreamer
-// used to stream the reply into Slack as it generates), and the error-log
-// label, so all three are injected.
+// then the react → extract-images → handleMessage → reply sequence. Callers
+// inject `say` (flat for top-level 1:1 DMs, in-thread for threads/MPIMs/channels),
+// an optional `streamSink` or `streamFactory`, and the error-log label.
 /**
  * @param {{
  *   message: IncomingSlackMessage,
@@ -304,10 +244,11 @@ export function makeStreamSink(createStreamer) {
  *   deps: Pick<AppDeps, 'app' | 'chat' | 'convoStore' | 'botToken'>,
  *   errorLabel: string,
  *   streamFactory?: StreamFactory | null,
+ *   streamSink?: StreamSink | null,
  * }} params
  * @returns {Promise<void>}
  */
-export async function runChatTurn({ message, say, deps, errorLabel, streamFactory }) {
+export async function runChatTurn({ message, say, deps, errorLabel, streamFactory, streamSink }) {
   const { app, chat, convoStore, botToken } = deps;
 
   const hasText = message.text && message.text.trim() !== '';
@@ -323,7 +264,7 @@ export async function runChatTurn({ message, say, deps, errorLabel, streamFactor
   const reacted = await addThinkingReaction(app, message.channel, message.ts);
   try {
     const images = await extractMessageImages(message, botToken);
-    const sink = streamFactory ? makeStreamSink(streamFactory) : null;
+    const sink = streamSink || (streamFactory ? makeStreamSink(streamFactory) : null);
     let promptText;
     let bypassHistory = false;
     if (message.text && isPoemRequest(message.text)) {
@@ -421,6 +362,22 @@ function isSummaryTrigger(message) {
 }
 
 /**
+ * Wrap `say` so replies target `threadTs` when set, or post flat otherwise.
+ * @param {SayFn} say
+ * @param {string | undefined} threadTs
+ * @returns {SayFn}
+ */
+function makeReplySay(say, threadTs) {
+  if (!threadTs) return say;
+  return (payload) => {
+    const obj = typeof payload === 'string' ? { text: payload } : payload;
+    return say({ ...obj, thread_ts: threadTs });
+  };
+}
+
+/**
+ * Build a native Slack ChatStreamer factory for threaded surfaces (MPIMs and
+ * replies inside an existing DM thread).
  * @param {{
  *   deps: AppDeps,
  *   client: SlackSummaryClient,
@@ -430,9 +387,9 @@ function isSummaryTrigger(message) {
  * }} params
  * @returns {StreamFactory | null}
  */
-function makeDmStreamFactory({ deps, client, context, channel, threadTs }) {
+function makeThreadedStreamFactory({ deps, client, context, channel, threadTs }) {
   const chatStream = client.chatStream;
-  if (!deps.streamReplies || !chatStream || !channel) return null;
+  if (!deps.streamReplies || !chatStream || !channel || !threadTs) return null;
   return () =>
     chatStream.call(client, {
       channel,
@@ -441,6 +398,20 @@ function makeDmStreamFactory({ deps, client, context, channel, threadTs }) {
       recipient_user_id: context.userId,
       buffer_size: STREAM_BUFFER_SIZE,
     });
+}
+
+/**
+ * Build a flat postMessage + chat.update StreamSink for top-level 1:1 DMs.
+ * @param {{
+ *   deps: AppDeps,
+ *   client: SlackSummaryClient,
+ *   channel: string | undefined,
+ * }} params
+ * @returns {StreamSink | null}
+ */
+function makeDmFlatSink({ deps, client, channel }) {
+  if (!deps.streamReplies || !client.chat || !channel) return null;
+  return makeFlatStreamSink({ chat: client.chat, channel });
 }
 
 /**
@@ -619,6 +590,14 @@ export function registerHandlers(deps) {
         const channelType = message.channel_type;
         if (channelType !== 'im' && channelType !== 'mpim') return;
 
+        // Top-level 1:1 DMs stay flat (using chat.postMessage + chat.update for
+        // streaming) so every message does not spawn its own thread. Replies
+        // inside an existing DM thread stay in that thread, and group DMs
+        // (MPIMs) behave like channels (always threaded).
+        const threadTs =
+          channelType === 'mpim' ? message.thread_ts || message.ts : message.thread_ts;
+        const replySay = makeReplySay(say, threadTs);
+
         // Thread summaries work without an @-mention in DMs/MPIMs, where the bot
         // is the conversational partner: "summarize this thread" anywhere, or any
         // short summarize-shaped message (typos included) from inside a thread.
@@ -626,27 +605,21 @@ export function registerHandlers(deps) {
         // letting the LLM improvise a refusal.
         if (isSummaryTrigger(message)) {
           if (!message.thread_ts) {
-            await say(THREAD_SUMMARY_GUIDANCE);
+            await replySay(THREAD_SUMMARY_GUIDANCE);
             return;
           }
-          const threadTs = message.thread_ts;
-          /** @type {SayFn} */
-          const sayInThread = (payload) => {
-            const obj = typeof payload === 'string' ? { text: payload } : payload;
-            return say({ ...obj, thread_ts: threadTs });
-          };
           await runThreadSummary({
             message,
             deps,
             client,
             context,
-            say: sayInThread,
-            streamFactory: makeDmStreamFactory({
+            say: replySay,
+            streamFactory: makeThreadedStreamFactory({
               deps,
               client,
               context,
               channel: message.channel,
-              threadTs,
+              threadTs: message.thread_ts,
             }),
           });
           return;
@@ -654,20 +627,26 @@ export function registerHandlers(deps) {
 
         await runChatTurn({
           message,
-          say,
+          say: replySay,
           deps,
           errorLabel: `Error in ${channelType} message processing:`,
-          // Slack only streams into threads (startStream without thread_ts fails
-          // with invalid_thread_ts — verified live), so DM streams are rooted at
-          // the user's message; replies inside that thread keep streaming there.
-          // If Slack still refuses, the sink falls back to a flat say().
-          streamFactory: makeDmStreamFactory({
-            deps,
-            client,
-            context,
-            channel: message.channel,
-            threadTs: message.thread_ts || message.ts,
-          }),
+          ...(threadTs
+            ? {
+                streamFactory: makeThreadedStreamFactory({
+                  deps,
+                  client,
+                  context,
+                  channel: message.channel,
+                  threadTs,
+                }),
+              }
+            : {
+                streamSink: makeDmFlatSink({
+                  deps,
+                  client,
+                  channel: message.channel,
+                }),
+              }),
         });
       }
     )
@@ -688,20 +667,17 @@ export function registerHandlers(deps) {
         // humans are allowed through so Data can hold a back-and-forth in-thread.
         if (message.bot_profile || message.bot_id) return;
 
-        // Channel @-mentions reply in-thread: continue the existing thread if the
-        // mention came from one, otherwise start a new thread rooted at the
-        // mention itself. Keeps Data from flooding the channel.
-        const threadTs = message.thread_ts || message.ts;
-        /** @type {SayFn} */
-        const sayInThread = (payload) => {
-          const obj = typeof payload === 'string' ? { text: payload } : payload;
-          return say({ ...obj, thread_ts: threadTs });
-        };
+        // Channel and MPIM @-mentions reply in-thread (continuing an existing
+        // thread or starting one rooted at the mention). Top-level 1:1 DM
+        // mentions stay flat so tagging @Data in a DM does not spawn a thread.
+        const isTopLevelDm = message.channel_type === 'im' && !message.thread_ts;
+        const threadTs = isTopLevelDm ? undefined : message.thread_ts || message.ts;
+        const replySay = makeReplySay(say, threadTs);
 
         if (
           await handleMentionCommand({
             message,
-            sayInThread,
+            sayInThread: replySay,
             botName: botName || 'Data',
             triviaStore,
           })
@@ -711,7 +687,7 @@ export function registerHandlers(deps) {
 
         if (isSummaryTrigger(message)) {
           if (!message.thread_ts) {
-            await sayInThread(THREAD_SUMMARY_GUIDANCE);
+            await replySay(THREAD_SUMMARY_GUIDANCE);
             return;
           }
           await runThreadSummary({
@@ -719,7 +695,7 @@ export function registerHandlers(deps) {
             deps,
             client,
             context,
-            say: sayInThread,
+            say: replySay,
             streamFactory:
               deps.streamReplies && sayStream
                 ? () => sayStream({ buffer_size: STREAM_BUFFER_SIZE })
@@ -730,15 +706,26 @@ export function registerHandlers(deps) {
 
         await runChatTurn({
           message,
-          say: sayInThread,
+          say: replySay,
           deps,
           errorLabel: 'Error in direct mention processing:',
-          // Bolt's sayStream targets thread_ts ?? ts — the same thread sayInThread
-          // replies into — so streamed and non-streamed replies land in one place.
-          streamFactory:
-            deps.streamReplies && sayStream
-              ? () => sayStream({ buffer_size: STREAM_BUFFER_SIZE })
-              : null,
+          ...(isTopLevelDm
+            ? {
+                streamSink: makeDmFlatSink({
+                  deps,
+                  client,
+                  channel: message.channel,
+                }),
+              }
+            : {
+                // Bolt's sayStream targets thread_ts ?? ts — the same thread
+                // replySay replies into — so streamed and non-streamed replies
+                // land in one place.
+                streamFactory:
+                  deps.streamReplies && sayStream
+                    ? () => sayStream({ buffer_size: STREAM_BUFFER_SIZE })
+                    : null,
+              }),
         });
       }
     )

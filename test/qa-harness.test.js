@@ -63,11 +63,20 @@ test('createLocalQaSession executeLine handles all interactive commands', async 
   assert.ok(chan.events.some((e) => e.kind === 'say' && e.text?.includes("I'm sorry QA")));
 
   const dmExplicit = await session.executeLine('dm greetings');
-  assert.ok(dmExplicit.events.some((e) => e.kind === 'stream' && e.text?.includes('greetings')));
+  assert.ok(
+    dmExplicit.events.some(
+      (e) => e.kind === 'stream' && e.threadTs === undefined && e.text?.includes('greetings')
+    )
+  );
 
   const dmBare = await session.executeLine('follow up');
   assert.ok(
-    dmBare.events.some((e) => e.kind === 'stream' && e.text?.includes('prior turns in memory: 1'))
+    dmBare.events.some(
+      (e) =>
+        e.kind === 'stream' &&
+        e.threadTs === undefined &&
+        e.text?.includes('prior turns in memory: 1')
+    )
   );
 
   const mention = await session.executeLine('mention the rules');
@@ -89,6 +98,7 @@ test('formatQaEvents formats every event type and empty output cleanly', () => {
   const formatted = formatQaEvents([
     { kind: 'reaction_add', reaction: 'brain' },
     { kind: 'reaction_remove', reaction: 'brain' },
+    { kind: 'stream', text: 'hello flat' },
     { kind: 'stream', threadTs: '1.0', text: 'hello' },
     { kind: 'say', text: 'flat' },
     { kind: 'say', threadTs: '2.0', text: 'threaded' },
@@ -97,6 +107,7 @@ test('formatQaEvents formats every event type and empty output cleanly', () => {
   ]);
   assert.match(formatted, /\[reaction \+:brain:\]/);
   assert.match(formatted, /\[reaction -:brain:\]/);
+  assert.match(formatted, /\[stream\] hello flat/);
   assert.match(formatted, /\[stream thread=1\.0\] hello/);
   assert.match(formatted, /\[say\] flat/);
   assert.match(formatted, /\[say thread=2\.0\] threaded/);

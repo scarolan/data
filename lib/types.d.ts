@@ -158,6 +158,15 @@ export interface SlackThreadMessage {
   text?: string;
 }
 
+export interface SlackChatClient {
+  postMessage(args: {
+    channel: string;
+    text: string;
+    thread_ts?: string;
+  }): Promise<{ ts?: string; channel?: string }>;
+  update(args: { channel: string; ts: string; text: string }): Promise<unknown>;
+}
+
 export interface SlackSummaryClient {
   conversations: {
     replies(args: { channel: string; ts: string; limit?: number; cursor?: string }): Promise<{
@@ -173,6 +182,7 @@ export interface SlackSummaryClient {
       user?: SlackUserInfo;
     }>;
   };
+  chat?: SlackChatClient;
   chatStream?: (args: {
     channel: string;
     thread_ts?: string;
