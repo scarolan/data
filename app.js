@@ -46,6 +46,7 @@ import {
   buildDancePartyMessage,
   buildHelpText,
   buildOddsPrompt,
+  buildPoemPrompt,
   fetchDadJoke,
   formatDadJoke,
   formatPodBayResponse,
@@ -57,6 +58,7 @@ import {
   isImageRequest,
   isLoveYou,
   isOddsRequest,
+  isPoemRequest,
   isPodBayDoor,
   isRedAlert,
   isRickroll,
@@ -322,14 +324,21 @@ export async function runChatTurn({ message, say, deps, errorLabel, streamFactor
   try {
     const images = await extractMessageImages(message, botToken);
     const sink = streamFactory ? makeStreamSink(streamFactory) : null;
-    const promptText =
-      message.text && isOddsRequest(message.text) ? buildOddsPrompt(message.text) : undefined;
+    let promptText;
+    let bypassHistory = false;
+    if (message.text && isPoemRequest(message.text)) {
+      promptText = buildPoemPrompt(message.text);
+      bypassHistory = true;
+    } else if (message.text && isOddsRequest(message.text)) {
+      promptText = buildOddsPrompt(message.text);
+    }
     const result = await handleMessage(
       { ...message, images },
       {
         chat,
         convoStore,
         ...(promptText ? { promptText } : {}),
+        ...(bypassHistory ? { bypassHistory } : {}),
         ...(sink ? { onDelta: (delta) => sink.push(delta) } : {}),
       }
     );

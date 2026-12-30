@@ -15,6 +15,8 @@ import {
   buildHelpText,
   buildLcarsCard,
   buildOddsPrompt,
+  buildPoemPrompt,
+  extractPoemTopic,
   fetchDadJoke,
   formatDadJoke,
   formatPodBayResponse,
@@ -25,6 +27,7 @@ import {
   isImageRequest,
   isLoveYou,
   isOddsRequest,
+  isPoemRequest,
   isPodBayDoor,
   isRedAlert,
   isRickroll,
@@ -174,7 +177,67 @@ test('buildHelpText interpolates the bot name and lists key commands', () => {
   assert.match(help, /the rules/);
   assert.match(help, /dad joke/);
   assert.match(help, /what are the odds/);
+  assert.match(help, /ode to <topic>/);
   assert.match(help, /summarize this thread/);
+});
+
+test('isPoemRequest and extractPoemTopic match poem/ode requests and preserve teammate mentions', () => {
+  /** @type {Array<[string, string]>} */
+  const cases = [
+    ['<@U1> poem about Kubernetes', 'Kubernetes'],
+    ['<@U1> ode to Spot', 'Spot'],
+    ['<@U1> ode to <@U_GEORDI>', '<@U_GEORDI>'],
+    ['Hey <@U1>, write a poem about Friday deploys!', 'Friday deploys'],
+    ['Please compose an ode to my broken CI pipeline.', 'my broken CI pipeline'],
+    ['Can you write me a short poem about coffee?', 'coffee'],
+    ['ode to Spot', 'Spot'],
+    ['Data, recite an ode to Earl Grey tea', 'Earl Grey tea'],
+    ['poem for Geordi', 'Geordi'],
+    ['can you give us an ode to TypeScript?', 'TypeScript'],
+  ];
+  for (const [input, expectedTopic] of cases) {
+    assert.ok(isPoemRequest(input), `expected match for: ${input}`);
+    assert.strictEqual(extractPoemTopic(input), expectedTopic);
+  }
+});
+
+test('isPoemRequest ignores unrelated chat, empty topics, word-boundary lookalikes, and long text', () => {
+  const negatives = [
+    undefined,
+    '',
+    '   ',
+    'poem about',
+    'ode to   ',
+    'ode to ???',
+    'did you read that poem about autumn yesterday?',
+    'I wrote a poem about my cat',
+    'this code is an ode to spaghetti architecture',
+    'what is an ode in literature?',
+    'who wrote the poem about the raven?',
+    'explain how a poem about nature uses meter',
+    'summarize this poem about microservices',
+    'connect node to cluster',
+    'switch mode to production',
+    'push code to main',
+    `ode to ${'x'.repeat(250)}`,
+  ];
+  for (const input of negatives) {
+    assert.ok(!isPoemRequest(input), `expected no match for: ${String(input)}`);
+    assert.strictEqual(extractPoemTopic(input), null);
+  }
+});
+
+test('buildPoemPrompt frames the topic in Ode to Spot cadence and falls back cleanly', () => {
+  const prompt = buildPoemPrompt('<@U1> ode to Redis caching!');
+  assert.match(prompt, /"Redis caching"/);
+  assert.match(prompt, /Ode to Spot/);
+  assert.match(prompt, /Felis catus/);
+  assert.ok(!prompt.includes('<@U1>'));
+
+  const bareFallback = buildPoemPrompt('coffee');
+  assert.match(bareFallback, /"coffee"/);
+  const emptyFallback = buildPoemPrompt('   ');
+  assert.match(emptyFallback, /"Spot"/);
 });
 
 test('isOddsRequest matches common odds and probability queries cleanly', () => {

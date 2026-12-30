@@ -1186,6 +1186,51 @@ test('odds queries stream through both DMs and @-mentions with four-decimal prom
   assert.doesNotMatch(seen[2].at(-1)?.content || '', /four decimal places/i);
 });
 
+test('poetry requests stream in-thread with :brain: reaction and bypass convoStore', async () => {
+  /** @type {ChatMessage[][]} */
+  const seen = [];
+  const streamingChat = {
+    /** @param {{ messages: ChatMessage[] }} params */
+    async chat({ messages }) {
+      seen.push(messages);
+      return { text: 'Ode to Redis' };
+    },
+    /** @param {{ messages: ChatMessage[], onDelta: DeltaHandler }} params */
+    async chatStream({ messages, onDelta }) {
+      seen.push(messages);
+      await onDelta('Ode to Redis\n');
+      await onDelta('In-memory store of volatile keys...');
+      return { text: 'Ode to Redis\nIn-memory store of volatile keys...' };
+    },
+  };
+
+  const { app, deps } = setupHandlers({ streamReplies: true, chat: streamingChat });
+  await deps.convoStore.set('convo:U1', [
+    { role: 'user', content: 'keep this untouched' },
+    { role: 'assistant', content: 'acknowledged' },
+  ]);
+  assert.ok(app.handlers.mention);
+
+  const streamer = makeFakeStreamer();
+  const mention = mentionArgs(
+    { ...baseMessage, text: '<@B1> poem about Redis' },
+    { sayStream: () => streamer }
+  );
+  await app.handlers.mention(mention.args);
+
+  assert.strictEqual(mention.say.calls.length, 0);
+  assert.strictEqual(app.added.length, 1);
+  assert.strictEqual(app.added[0].name, 'brain');
+  assert.strictEqual(app.removed.length, 1);
+  assert.match(streamer.appends.map((a) => a.markdown_text).join(''), /Ode to Redis/);
+  // One-shot prompt only — prior history was bypassed and left untouched.
+  assert.strictEqual(seen[0].length, 1);
+  assert.match(seen[0][0].content, /Ode to Spot/);
+  assert.match(seen[0][0].content, /"Redis"/);
+  const stored = await deps.convoStore.get('convo:U1');
+  assert.strictEqual(stored?.length, 2);
+});
+
 // --- /image -----------------------------------------------------------------
 
 /**

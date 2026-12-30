@@ -363,6 +363,40 @@ test('handleMessage sends promptText to chat while persisting original user text
   ]);
 });
 
+test('handleMessage with bypassHistory skips reading and writing convoStore', async () => {
+  const convoStore = makeFakeConvoStore({
+    'convo:U1': [
+      { role: 'user', content: 'prior context' },
+      { role: 'assistant', content: 'prior reply' },
+    ],
+  });
+  let getCalls = 0;
+  let setCalls = 0;
+  const origGet = convoStore.get.bind(convoStore);
+  const origSet = convoStore.set.bind(convoStore);
+  convoStore.get = async (k) => {
+    getCalls += 1;
+    return origGet(k);
+  };
+  convoStore.set = async (k, v) => {
+    setCalls += 1;
+    return origSet(k, v);
+  };
+
+  const chat = makeFakeChat({ reply: 'Ode to Spot\nFelis catus...' });
+  const result = await handleMessage(
+    { text: 'ode to Spot', user: 'U1' },
+    { chat, convoStore, promptText: 'Compose an Ode to Spot poem.', bypassHistory: true }
+  );
+
+  assert.strictEqual(result.text, 'Ode to Spot\nFelis catus...');
+  assert.strictEqual(getCalls, 0);
+  assert.strictEqual(setCalls, 0);
+  assert.deepStrictEqual(chat.calls[0].messages, [
+    { role: 'user', content: 'Compose an Ode to Spot poem.' },
+  ]);
+});
+
 test('getHistoryTurnCount returns stored DM turn pairs for a user', async () => {
   const convoStore = makeFakeConvoStore({
     'convo:U1': [
