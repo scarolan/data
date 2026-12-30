@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.6.0...data-bolt-js-slack-chatbot-v2.7.0) (2026-12-30)
+
+
+### Features
+
+* stream top-level 1:1 DMs flat via chat.update ([15a18e5](https://github.com/scarolan/data/commit/15a18e503c35d110494279f8411c4de624c4e639))
+
 ## [2.6.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.5.0...data-bolt-js-slack-chatbot-v2.6.0) (2026-12-30)
 
 
