@@ -14,6 +14,7 @@ import {
   buildDancePartyMessage,
   buildHelpText,
   buildLcarsCard,
+  buildOddsPrompt,
   fetchDadJoke,
   formatDadJoke,
   formatPodBayResponse,
@@ -23,6 +24,7 @@ import {
   isHelpRequest,
   isImageRequest,
   isLoveYou,
+  isOddsRequest,
   isPodBayDoor,
   isRedAlert,
   isRickroll,
@@ -171,7 +173,62 @@ test('buildHelpText interpolates the bot name and lists key commands', () => {
   assert.match(help, /\/forget/);
   assert.match(help, /the rules/);
   assert.match(help, /dad joke/);
+  assert.match(help, /what are the odds/);
   assert.match(help, /summarize this thread/);
+});
+
+test('isOddsRequest matches common odds and probability queries cleanly', () => {
+  const positives = [
+    'what are the odds of surviving an asteroid field?',
+    '<@U12345> what are the odds we ship on time?',
+    'Hey <@U12345>, what are the odds that CI passes on the first try?',
+    '<@U12345>, what are the odds Spot knocks over my coffee?',
+    'What are my odds of winning the lottery?',
+    'what are our odds?',
+    "what's the probability of rain tomorrow?",
+    'What is the probability that this deploy breaks production?',
+    'calculate the probability of a warp core breach',
+    'Please compute the probability that two people share a birthday',
+    'Can you estimate the likelihood of an outage tonight?',
+    'tell me the odds of navigating an asteroid field',
+    'give me the odds on this passing code review',
+    'what are the chances of finding a bug in production?',
+    'Could you please calculate the odds of rolling snake eyes?',
+  ];
+  for (const input of positives) {
+    assert.ok(isOddsRequest(input), `expected match for: ${input}`);
+  }
+});
+
+test('isOddsRequest ignores normal technical questions, non-requests, and unbounded input', () => {
+  const negatives = [
+    undefined,
+    '',
+    '   ',
+    'explain conditional probability and Bayes theorem',
+    'what is a probability distribution in statistics?',
+    'what is the probability density function of an exponential distribution?',
+    'what is the difference between odds and probability?',
+    'what is the odds ratio in logistic regression?',
+    'how do I calculate the probability of independent events in Python?',
+    'write a Python function to calculate the probability of rolling a six',
+    'never tell me the odds',
+    'is there a chance this SQL query causes a deadlock?',
+    'that seems like an odd error message',
+    'what is the likelihood function in maximum likelihood estimation?',
+    `what are the odds of ${'x'.repeat(300)}`,
+  ];
+  for (const input of negatives) {
+    assert.ok(!isOddsRequest(input), `expected no match for: ${String(input)}`);
+  }
+});
+
+test('buildOddsPrompt strips mentions and frames the question with four-decimal-place guidance', () => {
+  const framed = buildOddsPrompt('<@U12345>, what are the odds of surviving an asteroid field?');
+  assert.ok(!framed.includes('<@U12345>'));
+  assert.ok(framed.startsWith('what are the odds of surviving an asteroid field?'));
+  assert.match(framed, /four decimal places/i);
+  assert.match(framed, /73\.4182%/);
 });
 
 test('GENERIC_ERROR_TEXT is the single in-character error string', () => {

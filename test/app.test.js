@@ -1127,6 +1127,65 @@ test('mention handler streams chat replies via sayStream when enabled', async ()
   assert.strictEqual(streamer.appends.map((a) => a.markdown_text).join(''), 'Streamed.');
 });
 
+test('odds queries stream through both DMs and @-mentions with four-decimal prompt framing', async () => {
+  /** @type {ChatMessage[][]} */
+  const seen = [];
+  const streamingChat = {
+    /** @param {{ messages: ChatMessage[] }} params */
+    async chat({ messages }) {
+      seen.push(messages);
+      return { text: '12.3456%.' };
+    },
+    /** @param {{ messages: ChatMessage[], onDelta: DeltaHandler }} params */
+    async chatStream({ messages, onDelta }) {
+      seen.push(messages);
+      await onDelta('12.3456%. ');
+      await onDelta('Factoring in warp turbulence.');
+      return { text: '12.3456%. Factoring in warp turbulence.' };
+    },
+  };
+
+  const { app, deps } = setupHandlers({ streamReplies: true, chat: streamingChat });
+  assert.ok(app.handlers.message);
+  assert.ok(app.handlers.mention);
+
+  // 1. Streaming DM odds query
+  const dmClient = makeFakeSlackClient({ messages: threadMessages });
+  const dm = messageArgs(
+    { ...baseMessage, channel: 'D1', channel_type: 'im', text: 'what are the odds of rain?' },
+    { client: dmClient }
+  );
+  await app.handlers.message(dm.args);
+  assert.strictEqual(dm.say.calls.length, 0);
+  assert.strictEqual(dmClient.streams.length, 1);
+  assert.match(dmClient.streams[0].appends.map((a) => a.markdown_text).join(''), /12\.3456%/);
+  assert.match(seen[0][0].content, /four decimal places/i);
+  const dmHistory = await deps.convoStore.get('convo:U1');
+  assert.strictEqual(dmHistory?.[0].content, 'what are the odds of rain?');
+
+  // 2. Streaming @-mention odds query
+  const mentionStreamer = makeFakeStreamer();
+  const mention = mentionArgs(
+    { ...baseMessage, text: '<@B1> calculate the probability of a clean deploy' },
+    { sayStream: () => mentionStreamer }
+  );
+  await app.handlers.mention(mention.args);
+  assert.strictEqual(mention.say.calls.length, 0);
+  assert.match(mentionStreamer.appends.map((a) => a.markdown_text).join(''), /12\.3456%/);
+  const mentionTurn = seen[1].at(-1)?.content || '';
+  assert.match(mentionTurn, /four decimal places/i);
+  assert.ok(!mentionTurn.includes('<@B1>'));
+
+  // 3. Normal technical probability question is NOT wrapped with odds framing
+  const techStreamer = makeFakeStreamer();
+  const tech = mentionArgs(
+    { ...baseMessage, text: '<@B1> what is a probability distribution in statistics?' },
+    { sayStream: () => techStreamer }
+  );
+  await app.handlers.mention(tech.args);
+  assert.doesNotMatch(seen[2].at(-1)?.content || '', /four decimal places/i);
+});
+
 // --- /image -----------------------------------------------------------------
 
 /**

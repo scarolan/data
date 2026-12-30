@@ -45,6 +45,7 @@ import {
   buildBridgeCommandBlocks,
   buildDancePartyMessage,
   buildHelpText,
+  buildOddsPrompt,
   fetchDadJoke,
   formatDadJoke,
   formatPodBayResponse,
@@ -55,6 +56,7 @@ import {
   isHelpRequest,
   isImageRequest,
   isLoveYou,
+  isOddsRequest,
   isPodBayDoor,
   isRedAlert,
   isRickroll,
@@ -320,9 +322,16 @@ export async function runChatTurn({ message, say, deps, errorLabel, streamFactor
   try {
     const images = await extractMessageImages(message, botToken);
     const sink = streamFactory ? makeStreamSink(streamFactory) : null;
+    const promptText =
+      message.text && isOddsRequest(message.text) ? buildOddsPrompt(message.text) : undefined;
     const result = await handleMessage(
       { ...message, images },
-      { chat, convoStore, ...(sink ? { onDelta: (delta) => sink.push(delta) } : {}) }
+      {
+        chat,
+        convoStore,
+        ...(promptText ? { promptText } : {}),
+        ...(sink ? { onDelta: (delta) => sink.push(delta) } : {}),
+      }
     );
     if (reacted) await removeThinkingReaction(app, message.channel, message.ts);
     await deliverReply({ sink, result, say });

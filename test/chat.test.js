@@ -341,6 +341,28 @@ test('clearHistory returns false for a missing user id', async () => {
   assert.strictEqual(ok, false);
 });
 
+test('handleMessage sends promptText to chat while persisting original user text', async () => {
+  const chat = makeFakeChat({ reply: '73.4182%. Based on sensor readings...' });
+  const convoStore = makeFakeConvoStore();
+
+  const result = await handleMessage(
+    { text: 'what are the odds we ship today?', user: 'U1' },
+    {
+      chat,
+      convoStore,
+      promptText: 'what are the odds we ship today?\n\nOpen with a 4-decimal percentage.',
+    }
+  );
+
+  assert.strictEqual(result.text, '73.4182%. Based on sensor readings...');
+  assert.match(chat.calls[0].messages[0].content, /Open with a 4-decimal percentage/);
+  const stored = await convoStore.get('convo:U1');
+  assert.deepStrictEqual(stored, [
+    { role: 'user', content: 'what are the odds we ship today?' },
+    { role: 'assistant', content: '73.4182%. Based on sensor readings...' },
+  ]);
+});
+
 test('getHistoryTurnCount returns stored DM turn pairs for a user', async () => {
   const convoStore = makeFakeConvoStore({
     'convo:U1': [
