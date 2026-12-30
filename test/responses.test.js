@@ -6,21 +6,31 @@ import {
   DANCE_PARTY_EMOJI,
   GENERIC_ERROR_TEXT,
   IMAGE_REQUEST_GUIDANCE,
+  LORE_CHANCE,
+  LORE_QUIPS,
+  RED_ALERT_BLOCKS,
+  TEA_EARL_GREY_BLOCKS,
+  buildBridgeCommandBlocks,
   buildDancePartyMessage,
   buildHelpText,
+  buildLcarsCard,
   fetchDadJoke,
   formatDadJoke,
   formatPodBayResponse,
+  isBareSummaryRequest,
+  isBridgeCommand,
   isDanceParty,
   isHelpRequest,
   isImageRequest,
   isLoveYou,
   isPodBayDoor,
+  isRedAlert,
   isRickroll,
+  isTeaEarlGrey,
   isTheRules,
-  isBareSummaryRequest,
   isThreadSummaryRequest,
   isTikTok,
+  maybeBuildLoreInterjection,
   THREAD_SUMMARY_GUIDANCE,
 } from '../lib/responses.js';
 
@@ -154,6 +164,9 @@ test('buildHelpText interpolates the bot name and lists key commands', () => {
   assert.match(help, /danceparty/);
   assert.match(help, /tiktok/);
   assert.match(help, /rickroll/);
+  assert.match(help, /red alert/);
+  assert.match(help, /tea, earl grey, hot/);
+  assert.match(help, /make it so/);
   assert.match(help, /\/image/);
   assert.match(help, /\/forget/);
   assert.match(help, /the rules/);
@@ -219,4 +232,90 @@ test('fetchDadJoke throws on non-OK HTTP status and retries transient 5xx respon
       }),
     /HTTP 500/
   );
+});
+
+test('isRedAlert matches red alert with word boundaries', () => {
+  assert.ok(isRedAlert('red alert'));
+  assert.ok(isRedAlert('Sound RED ALERT, shields up!'));
+  assert.ok(!isRedAlert('colored alert'));
+  assert.ok(!isRedAlert('red alerting system'));
+  assert.ok(!isRedAlert(''));
+  assert.ok(!isRedAlert(undefined));
+});
+
+test('isTeaEarlGrey matches Picard replicator orders without misfiring on plain tea', () => {
+  assert.ok(isTeaEarlGrey('Tea, Earl Grey, hot'));
+  assert.ok(isTeaEarlGrey('Computer, tea earl grey hot.'));
+  assert.ok(isTeaEarlGrey('tea, earl grey'));
+  assert.ok(!isTeaEarlGrey('I prefer green tea'));
+  assert.ok(!isTeaEarlGrey('earl grey clouds'));
+  assert.ok(!isTeaEarlGrey(''));
+  assert.ok(!isTeaEarlGrey(undefined));
+});
+
+test('isBridgeCommand matches make it so and standalone engage without misfiring on work chat', () => {
+  assert.ok(isBridgeCommand('Make it so'));
+  assert.ok(isBridgeCommand('Number One, make it so.'));
+  assert.ok(isBridgeCommand('engage'));
+  assert.ok(isBridgeCommand('  Engage!  '));
+  assert.ok(isBridgeCommand('Warp 9, engage!'));
+  assert.ok(isBridgeCommand('warp 9.6 engage.'));
+  // Must not misfire on ordinary work messages.
+  assert.ok(!isBridgeCommand("let's engage the customer on Monday"));
+  assert.ok(!isBridgeCommand('we should engage engineering'));
+  assert.ok(!isBridgeCommand('high engagement metrics'));
+  assert.ok(!isBridgeCommand('make it somehow work'));
+  assert.ok(!isBridgeCommand(''));
+  assert.ok(!isBridgeCommand(undefined));
+});
+
+test('LCARS Block Kit cards include accent color, header, fields, and fallback text', () => {
+  const custom = buildLcarsCard({
+    color: '#FF9900',
+    fallbackText: 'Fallback',
+    header: 'LCARS // TEST',
+    code: '`LCARS 00001`',
+    summary: 'Summary text',
+    fields: [['KEY', 'VALUE']],
+    footer: '`FOOT`',
+  });
+  assert.strictEqual(custom.text, 'Fallback');
+  assert.strictEqual(custom.attachments[0].color, '#FF9900');
+  assert.strictEqual(custom.attachments[0].blocks[0].type, 'header');
+
+  assert.strictEqual(RED_ALERT_BLOCKS.attachments[0].color, '#CC2222');
+  assert.match(RED_ALERT_BLOCKS.text, /RED ALERT/);
+
+  assert.strictEqual(TEA_EARL_GREY_BLOCKS.attachments[0].color, '#9999FF');
+  assert.match(TEA_EARL_GREY_BLOCKS.text, /Earl Grey/);
+
+  const makeItSo = buildBridgeCommandBlocks('make it so');
+  assert.match(makeItSo.text, /Executing bridge order/);
+  assert.strictEqual(makeItSo.attachments[0].color, '#FF9900');
+
+  const engage = buildBridgeCommandBlocks('Warp 8.5, engage!');
+  assert.match(engage.text, /Warp 8\.5/);
+  const defaultEngage = buildBridgeCommandBlocks('engage!');
+  assert.match(defaultEngage.text, /Warp 9\.0/);
+});
+
+test('maybeBuildLoreInterjection respects injectable rng threshold and selects a quip', () => {
+  assert.strictEqual(
+    maybeBuildLoreInterjection(() => LORE_CHANCE),
+    null
+  );
+  assert.strictEqual(
+    maybeBuildLoreInterjection(() => 0.99),
+    null
+  );
+
+  let step = 0;
+  const card = maybeBuildLoreInterjection(() => {
+    step += 1;
+    return step === 1 ? 0 : 0.5;
+  });
+  assert.ok(card);
+  assert.strictEqual(card.attachments[0].color, '#CC6699');
+  assert.match(card.text, /Lore:/);
+  assert.ok(LORE_QUIPS.some((q) => card.text.includes(q)));
 });

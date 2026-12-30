@@ -23,24 +23,31 @@ import { withTraceContext } from './lib/trace.js';
 import {
   ASIMOV_RULES,
   IMAGE_REQUEST_GUIDANCE,
+  RED_ALERT_BLOCKS,
   RICKROLL_BLOCKS,
+  TEA_EARL_GREY_BLOCKS,
   TIKTOK_BLOCKS,
+  buildBridgeCommandBlocks,
   buildDancePartyMessage,
   buildHelpText,
   fetchDadJoke,
   formatDadJoke,
   formatPodBayResponse,
   GENERIC_ERROR_TEXT,
+  isBareSummaryRequest,
+  isBridgeCommand,
   isDanceParty,
   isHelpRequest,
   isImageRequest,
   isLoveYou,
   isPodBayDoor,
-  isBareSummaryRequest,
+  isRedAlert,
   isRickroll,
+  isTeaEarlGrey,
   isTheRules,
   isThreadSummaryRequest,
   isTikTok,
+  maybeBuildLoreInterjection,
   THREAD_SUMMARY_GUIDANCE,
 } from './lib/responses.js';
 
@@ -448,6 +455,23 @@ async function handleCannedTrigger({ message, say, app, botToken }) {
 
   if (isRickroll(message.text)) {
     await say(RICKROLL_BLOCKS);
+    return true;
+  }
+
+  /** @type {SayPayload | null} */
+  let lcarsPayload = null;
+  if (isRedAlert(message.text)) {
+    lcarsPayload = RED_ALERT_BLOCKS;
+  } else if (isTeaEarlGrey(message.text)) {
+    lcarsPayload = TEA_EARL_GREY_BLOCKS;
+  } else if (isBridgeCommand(message.text)) {
+    lcarsPayload = buildBridgeCommandBlocks(message.text);
+  }
+
+  if (lcarsPayload) {
+    await say(lcarsPayload);
+    const lore = maybeBuildLoreInterjection();
+    if (lore) await say(lore);
     return true;
   }
 

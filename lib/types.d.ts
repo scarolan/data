@@ -136,6 +136,7 @@ export type SayPayload =
   | {
       text?: string;
       blocks?: unknown[];
+      attachments?: unknown[];
       thread_ts?: string;
       [key: string]: unknown;
     };

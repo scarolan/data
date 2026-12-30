@@ -743,6 +743,48 @@ test('message handler answers canned trigger words', async () => {
   assert.match(asPayloadObj((await run('rickroll')).at(0)).text || '', /Rickroll/);
 });
 
+test('message handler answers Star Trek LCARS triggers and rare Lore easter egg', async (t) => {
+  const { app } = setupHandlers();
+  assert.ok(app.handlers.message);
+  const handler = app.handlers.message;
+
+  /** @param {string} text */
+  const run = async (text) => {
+    const { say, args } = messageArgs({ ...baseMessage, channel_type: 'channel', text });
+    await handler(args);
+    return say.calls;
+  };
+
+  // Suppress Lore RNG to test primary LCARS cards deterministically.
+  const randMock = t.mock.method(Math, 'random', () => 0.9);
+  const red = await run('Sound red alert!');
+  assert.strictEqual(red.length, 1);
+  assert.match(asPayloadObj(red[0]).text || '', /RED ALERT/);
+
+  const tea = await run('Computer, tea, Earl Grey, hot.');
+  assert.strictEqual(tea.length, 1);
+  assert.match(asPayloadObj(tea[0]).text || '', /Earl Grey/);
+
+  const makeItSo = await run('Make it so!');
+  assert.strictEqual(makeItSo.length, 1);
+  assert.match(asPayloadObj(makeItSo[0]).text || '', /Executing bridge order/);
+
+  const engage = await run('Warp 9, engage!');
+  assert.strictEqual(engage.length, 1);
+  assert.match(asPayloadObj(engage[0]).text || '', /Warp 9/);
+
+  // Normal work chat containing "engage" must not trigger.
+  const normal = await run("Let's engage the security team tomorrow");
+  assert.strictEqual(normal.length, 0);
+
+  // Trigger Lore easter egg by returning 0 from Math.random.
+  randMock.mock.mockImplementation(() => 0);
+  const withLore = await run('make it so');
+  assert.strictEqual(withLore.length, 2);
+  assert.match(asPayloadObj(withLore[0]).text || '', /Executing bridge order/);
+  assert.match(asPayloadObj(withLore[1]).text || '', /Lore:/);
+});
+
 test('message handler pod bay falls back to real_name, then "Dave" on users.info failure', async () => {
   const { app } = setupHandlers();
   assert.ok(app.handlers.message);

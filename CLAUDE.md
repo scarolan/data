@@ -167,6 +167,7 @@ Pattern matchers live in `lib/responses.js` as pure functions; the Bolt handlers
 - `"open the pod bay door"` → HAL 9000 reference
 - `"danceparty"` → Emoji celebration
 - `"rickroll"` / `"tiktok"` → button to external page
+- `"red alert"` / `"tea, earl grey, hot"` / `"make it so"` / standalone `"engage"` → LCARS Block Kit cards (plus a rare 4% Lore positronic-anomaly easter egg)
 - `"help"` (when @-mentioned) → command list
 - `"the rules"` (when @-mentioned) → Asimov's laws
 - `"dad joke"` (when @-mentioned) → fetched from icanhazdadjoke.com
