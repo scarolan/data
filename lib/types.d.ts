@@ -228,11 +228,45 @@ export interface SlackActionArgs {
   };
 }
 
+export interface SlackHomeView {
+  type: 'home';
+  blocks: Array<Record<string, unknown>>;
+}
+
+export interface SlackViewsClient {
+  views: {
+    publish(args: { user_id: string; view: SlackHomeView }): Promise<unknown>;
+  };
+}
+
+export interface AppHomeOpenedEvent {
+  user?: string;
+  tab?: string;
+}
+
+export interface AppHomeOpenedArgs {
+  event: AppHomeOpenedEvent;
+  client: SlackViewsClient;
+}
+
+export interface BlockActionBody {
+  user?: {
+    id?: string;
+  };
+}
+
+export interface BlockActionArgs {
+  ack: () => Promise<void>;
+  body: BlockActionBody;
+  client: SlackViewsClient;
+}
+
 export interface SlackAppLike {
   client: SlackReactionClient | App['client'];
   message(...args: unknown[]): void;
   command(name: string | RegExp, ...listeners: unknown[]): void;
-  action?(actionId: string | RegExp, ...listeners: unknown[]): void;
+  event(eventName: string | RegExp, ...listeners: unknown[]): void;
+  action(actionId: string | RegExp, ...listeners: unknown[]): void;
   start(port: number | string): Promise<unknown>;
   stop(...args: unknown[]): Promise<unknown>;
 }
@@ -292,6 +326,7 @@ export interface AppDeps {
   botName: string | undefined;
   botToken: string | undefined;
   streamReplies: boolean;
+  memoryTtlHours?: number;
   healthPort?: number;
 }
 

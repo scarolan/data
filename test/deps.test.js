@@ -16,6 +16,8 @@ function makeStubApp() {
     },
     message() {},
     command() {},
+    event() {},
+    action() {},
     async start() {},
     async stop() {},
   };
@@ -97,6 +99,7 @@ test('buildDeps safely falls back on non-numeric MEMORY_TTL_HOURS and LLM_TIMEOU
   );
   assert.strictEqual(deps.botName, 'Data');
   assert.strictEqual(deps.streamReplies, false);
+  assert.strictEqual(deps.memoryTtlHours, 24);
   assert.strictEqual(deps.healthPort, 8080);
   assert.ok(deps.imageBreaker);
   assert.strictEqual(deps.chat.backend, 'ollama');

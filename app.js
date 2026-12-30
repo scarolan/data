@@ -15,6 +15,15 @@ dotenv.config({ quiet: true });
 import { buildDeps, validateRequiredEnv } from './lib/deps.js';
 import { handleMessage, clearHistory } from './lib/chat.js';
 import { startHealthServer } from './lib/health.js';
+import {
+  HOME_ACTION_CLEAR_MEMORY,
+  HOME_ACTION_DAD_JOKE,
+  HOME_ACTION_REFRESH,
+  handleHomeClearMemory,
+  handleHomeDadJoke,
+  handleHomeOpened,
+  handleHomeRefresh,
+} from './lib/home.js';
 import { generateImage } from './lib/image.js';
 import { logger, scrubString } from './lib/logger.js';
 import { CircuitBreaker } from './lib/resilience.js';
@@ -58,6 +67,8 @@ import {
 } from './lib/responses.js';
 
 /** @typedef {import('./lib/types.js').AppDeps} AppDeps */
+/** @typedef {import('./lib/types.js').AppHomeOpenedArgs} AppHomeOpenedArgs */
+/** @typedef {import('./lib/types.js').BlockActionArgs} BlockActionArgs */
 /** @typedef {import('./lib/types.js').CommandHandlerArgs} CommandHandlerArgs */
 /** @typedef {import('./lib/types.js').HandledReply} HandledReply */
 /** @typedef {import('./lib/types.js').ImageAttachment} ImageAttachment */
@@ -846,6 +857,56 @@ export function registerHandlers(deps) {
   );
 
   registerTriviaHandlers({ app, triviaStore, traced });
+
+  app.event(
+    'app_home_opened',
+    traced(
+      'event:app_home_opened',
+      /** @param {AppHomeOpenedArgs} args */
+      async ({ event, client }) => {
+        await handleHomeOpened({ event, client, deps });
+      }
+    )
+  );
+
+  app.action(
+    HOME_ACTION_CLEAR_MEMORY,
+    traced(
+      `action:${HOME_ACTION_CLEAR_MEMORY}`,
+      /** @param {BlockActionArgs} args */
+      async ({ ack, body, client }) => {
+        await handleHomeClearMemory({ ack, body, client, deps });
+      }
+    )
+  );
+
+  app.action(
+    HOME_ACTION_DAD_JOKE,
+    traced(
+      `action:${HOME_ACTION_DAD_JOKE}`,
+      /** @param {BlockActionArgs} args */
+      async ({ ack, body, client }) => {
+        await handleHomeDadJoke({
+          ack,
+          body,
+          client,
+          deps,
+          retryOptions: DEFAULT_RETRY_OPTIONS,
+        });
+      }
+    )
+  );
+
+  app.action(
+    HOME_ACTION_REFRESH,
+    traced(
+      `action:${HOME_ACTION_REFRESH}`,
+      /** @param {BlockActionArgs} args */
+      async ({ ack, body, client }) => {
+        await handleHomeRefresh({ ack, body, client, deps });
+      }
+    )
+  );
 }
 
 /**

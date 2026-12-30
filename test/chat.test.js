@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 
-import { handleMessage, clearHistory } from '../lib/chat.js';
+import { handleMessage, clearHistory, getHistoryTurnCount } from '../lib/chat.js';
 
 /** @typedef {import('../lib/types.js').ChatMessage} ChatMessage */
 /** @typedef {import('../lib/types.js').DeltaHandler} DeltaHandler */
@@ -339,6 +339,20 @@ test('clearHistory returns false for a missing user id', async () => {
   const convoStore = makeFakeConvoStore();
   const ok = await clearHistory(undefined, { convoStore });
   assert.strictEqual(ok, false);
+});
+
+test('getHistoryTurnCount returns stored DM turn pairs for a user', async () => {
+  const convoStore = makeFakeConvoStore({
+    'convo:U1': [
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: 'hello' },
+      { role: 'user', content: 'how are you?' },
+      { role: 'assistant', content: 'functioning within normal parameters' },
+    ],
+  });
+  assert.strictEqual(await getHistoryTurnCount('U1', { convoStore }), 2);
+  assert.strictEqual(await getHistoryTurnCount('U2', { convoStore }), 0);
+  assert.strictEqual(await getHistoryTurnCount(undefined, { convoStore }), 0);
 });
 
 test('a user can chat, forget, then start fresh', async () => {

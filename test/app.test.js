@@ -9,11 +9,19 @@ import {
   registerHandlers,
   start,
 } from '../app.js';
+import {
+  HOME_ACTION_CLEAR_MEMORY,
+  HOME_ACTION_DAD_JOKE,
+  HOME_ACTION_REFRESH,
+} from '../lib/home.js';
 import { logger } from '../lib/logger.js';
 
 /** @typedef {import('../lib/types.js').AppDeps} AppDeps */
+/** @typedef {import('../lib/types.js').AppHomeOpenedArgs} AppHomeOpenedArgs */
+/** @typedef {import('../lib/types.js').BlockActionArgs} BlockActionArgs */
 /** @typedef {import('../lib/types.js').ChatMessage} ChatMessage */
 /** @typedef {import('../lib/types.js').CommandHandlerArgs} CommandHandlerArgs */
+/** @typedef {import('../lib/types.js').SlackHomeView} SlackHomeView */
 /** @typedef {import('../lib/types.js').DeltaHandler} DeltaHandler */
 /** @typedef {import('../lib/types.js').DepsOverrides} DepsOverrides */
 /** @typedef {import('../lib/types.js').IncomingSlackMessage} IncomingSlackMessage */
@@ -78,6 +86,8 @@ function makeFakeApp({ addThrows = false } = {}) {
     },
     message() {},
     command() {},
+    event() {},
+    action() {},
     async start() {},
     async stop() {},
   };
@@ -617,8 +627,8 @@ test('runThreadSummary replies with the generic error when the Slack fetch fails
 
 function makeFakeBoltApp() {
   const base = makeFakeApp();
-  /** @type {{ message?: (args: MessageHandlerArgs) => Promise<void>, mention?: (args: MessageHandlerArgs) => Promise<void>, commands: Record<string, (args: CommandHandlerArgs) => Promise<void>> }} */
-  const handlers = { commands: {} };
+  /** @type {{ message?: (args: MessageHandlerArgs) => Promise<void>, mention?: (args: MessageHandlerArgs) => Promise<void>, commands: Record<string, (args: CommandHandlerArgs) => Promise<void>>, events: Record<string, (args: AppHomeOpenedArgs) => Promise<void>>, actions: Record<string, (args: BlockActionArgs) => Promise<void>> }} */
+  const handlers = { commands: {}, events: {}, actions: {} };
   /** @type {Array<{ token?: string, user: string }>} */
   const userInfoCalls = [];
   /** @type {(args: { token?: string, user: string }) => Promise<{ user?: SlackUserInfo }>} */
@@ -662,6 +672,24 @@ function makeFakeBoltApp() {
         fn
       );
     },
+    /**
+     * @param {string | RegExp} name
+     * @param {unknown} fn
+     */
+    event(name, fn) {
+      handlers.events[String(name)] = /** @type {(args: AppHomeOpenedArgs) => Promise<void>} */ (
+        fn
+      );
+    },
+    /**
+     * @param {string | RegExp} actionId
+     * @param {unknown} fn
+     */
+    action(actionId, fn) {
+      handlers.actions[String(actionId)] = /** @type {(args: BlockActionArgs) => Promise<void>} */ (
+        fn
+      );
+    },
     /** @param {number | string} [_port] */
     async start(_port) {},
     async stop() {},
@@ -696,7 +724,7 @@ function messageArgs(message, { context = {}, client } = {}) {
   return { say, args };
 }
 
-test('registerHandlers registers message, mention and slash command listeners', () => {
+test('registerHandlers registers message, mention, slash command, event and action listeners', () => {
   const { app } = setupHandlers();
   assert.strictEqual(typeof app.handlers.message, 'function');
   assert.strictEqual(typeof app.handlers.mention, 'function');
@@ -705,6 +733,10 @@ test('registerHandlers registers message, mention and slash command listeners', 
     '/image',
     '/trivia',
   ]);
+  assert.deepStrictEqual(Object.keys(app.handlers.events).sort(), ['app_home_opened']);
+  for (const id of [HOME_ACTION_CLEAR_MEMORY, HOME_ACTION_DAD_JOKE, HOME_ACTION_REFRESH]) {
+    assert.strictEqual(typeof app.handlers.actions[id], 'function');
+  }
 });
 
 test('mention handler starts in-thread trivia round and shows scores for @Data trivia', async () => {
@@ -1305,6 +1337,83 @@ test('/forget reports store failures, and survives respond failing too', async (
 
   const both = makeCommandArgs({}, { respondThrows: true });
   await assert.doesNotReject(app.handlers.commands['/forget'](both.args));
+});
+
+// --- App Home ---------------------------------------------------------------
+
+test('App Home event and action handlers publish and refresh views through registerHandlers', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    status: 200,
+    text: async () => 'I only know 25 letters of the alphabet. I do not know y.',
+  }));
+  const convoStore = makeFakeConvoStore();
+  await convoStore.set('convo:U1', [
+    { role: 'user', content: 'hello' },
+    { role: 'assistant', content: 'greetings' },
+  ]);
+  const { app } = setupHandlers({
+    convoStore,
+    memoryTtlHours: 48,
+    chat: {
+      backend: 'ollama',
+      model: 'gemma4:26b-a4b-it-qat',
+      async chat() {
+        return { text: 'ok' };
+      },
+    },
+  });
+
+  /** @type {Array<{ user_id: string, view: SlackHomeView }>} */
+  const published = [];
+  const viewsClient = {
+    views: {
+      /** @param {{ user_id: string, view: SlackHomeView }} args */
+      async publish(args) {
+        published.push(args);
+        return { ok: true };
+      },
+    },
+  };
+
+  await app.handlers.events.app_home_opened({
+    event: { user: 'U1', tab: 'home' },
+    client: viewsClient,
+  });
+  assert.strictEqual(published.length, 1);
+  assert.match(JSON.stringify(published[0].view), /1 turn saved/);
+  assert.match(JSON.stringify(published[0].view), /48 hours/);
+
+  let ackCount = 0;
+  const ack = async () => {
+    ackCount += 1;
+  };
+
+  await app.handlers.actions[HOME_ACTION_DAD_JOKE]({
+    ack,
+    body: { user: { id: 'U1' } },
+    client: viewsClient,
+  });
+  assert.strictEqual(published.length, 2);
+  assert.match(JSON.stringify(published[1].view), /25 letters of the alphabet/);
+
+  await app.handlers.actions[HOME_ACTION_CLEAR_MEMORY]({
+    ack,
+    body: { user: { id: 'U1' } },
+    client: viewsClient,
+  });
+  assert.strictEqual(published.length, 3);
+  assert.match(JSON.stringify(published[2].view), /0 turns saved/);
+  assert.match(JSON.stringify(published[2].view), /Memory cleared/);
+
+  await app.handlers.actions[HOME_ACTION_REFRESH]({
+    ack,
+    body: { user: { id: 'U1' } },
+    client: viewsClient,
+  });
+  assert.strictEqual(published.length, 4);
+  assert.match(JSON.stringify(published[3].view), /Dashboard refreshed/);
+  assert.strictEqual(ackCount, 3);
 });
 
 // --- start ------------------------------------------------------------------

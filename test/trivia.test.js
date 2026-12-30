@@ -420,6 +420,7 @@ test('registerTriviaHandlers wires /trivia and all Block Kit interactive actions
     command(name, fn) {
       commands[String(name)] = /** @type {(args: CommandHandlerArgs) => Promise<void>} */ (fn);
     },
+    event() {},
     action(pattern, fn) {
       actions.push({
         pattern,
