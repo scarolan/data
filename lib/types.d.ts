@@ -40,6 +40,7 @@ export interface ConvoStore {
   get(key: string): Promise<ChatMessage[] | undefined>;
   set(key: string, value: ChatMessage[]): Promise<unknown>;
   delete(key: string): Promise<boolean>;
+  disconnect?(): Promise<unknown>;
 }
 
 export interface OllamaChatResponse {
@@ -158,9 +159,12 @@ export interface SlackThreadMessage {
 
 export interface SlackSummaryClient {
   conversations: {
-    replies(args: { channel: string; ts: string; limit?: number }): Promise<{
+    replies(args: { channel: string; ts: string; limit?: number; cursor?: string }): Promise<{
       messages?: SlackThreadMessage[];
       has_more?: boolean;
+      response_metadata?: {
+        next_cursor?: string;
+      };
     }>;
   };
   users: {
@@ -249,6 +253,7 @@ export interface AppDeps {
   convoStore: ConvoStore;
   geminiClient: GeminiClientLike | null;
   geminiImageModel: string;
+  imageBreaker?: CircuitBreakerLike;
   botName: string | undefined;
   botToken: string | undefined;
   streamReplies: boolean;
@@ -259,8 +264,8 @@ export type DepsOverrides = Partial<AppDeps>;
 
 export type FetchLike = (
   url: string,
-  init?: { headers?: Record<string, string> }
-) => Promise<{ text(): Promise<string> }>;
+  init?: { headers?: Record<string, string>; signal?: AbortSignal }
+) => Promise<{ ok?: boolean; status?: number; text(): Promise<string> }>;
 
 export interface MessageHandlerArgs {
   message?: IncomingSlackMessage;

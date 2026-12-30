@@ -4,8 +4,10 @@ import assert from 'node:assert';
 import {
   CircuitBreaker,
   CircuitOpenError,
+  isContentPolicyError,
   isTransientError,
   withRetry,
+  withTimeout,
 } from '../lib/resilience.js';
 import { makeOllamaChat } from '../lib/chat-backends.js';
 import { generateImage } from '../lib/image.js';
@@ -167,4 +169,53 @@ test('external adapters integrate with CircuitBreaker and withRetry', async (t) 
   );
   assert.strictEqual(joke, 'A funny joke');
   assert.strictEqual(jokeAttempts, 2);
+});
+
+test('CircuitBreaker allows only one concurrent probe while half_open', async (t) => {
+  t.mock.method(logger, 'info', () => {});
+  t.mock.method(logger, 'warn', () => {});
+
+  let clock = 1000;
+  const breaker = new CircuitBreaker({
+    name: 'probe-test',
+    failureThreshold: 1,
+    resetTimeoutMs: 1000,
+    now: () => clock,
+  });
+
+  await assert.rejects(() => breaker.execute(async () => Promise.reject(new Error('down'))));
+  assert.strictEqual(breaker.state, 'open');
+
+  clock += 1000;
+  /** @type {() => void} */
+  let finishProbe = () => {};
+  const probeGate = new Promise((resolve) => {
+    finishProbe = () => resolve(undefined);
+  });
+
+  const probe = breaker.execute(async () => {
+    await probeGate;
+    return 'recovered';
+  });
+
+  // While the first probe is in flight, a concurrent caller must fail fast.
+  await assert.rejects(() => breaker.execute(async () => 'should not run'), CircuitOpenError);
+
+  finishProbe();
+  assert.strictEqual(await probe, 'recovered');
+  assert.strictEqual(breaker.state, 'closed');
+});
+
+test('withTimeout and isContentPolicyError handle timeouts and policy signals', async () => {
+  assert.strictEqual(await withTimeout(Promise.resolve('fast'), 50, 'fast-op'), 'fast');
+  assert.strictEqual(await withTimeout(Promise.resolve('none'), 0, 'no-timeout'), 'none');
+  await assert.rejects(
+    () => withTimeout(new Promise(() => {}), 15, 'slow-op'),
+    /slow-op timed out/
+  );
+
+  assert.strictEqual(isContentPolicyError(new Error('blocked by safety')), true);
+  assert.strictEqual(isContentPolicyError({ message: 'content filter triggered' }), true);
+  assert.strictEqual(isContentPolicyError('ECONNRESET'), false);
+  assert.strictEqual(isContentPolicyError(null), false);
 });

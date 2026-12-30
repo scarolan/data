@@ -5,8 +5,10 @@
 // matched in lib/responses.js.
 ///////////////////////////////////////////////////////////////
 
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 import dotenv from 'dotenv';
-import { directMention } from '@slack/bolt';
 
 dotenv.config({ quiet: true });
 
@@ -14,7 +16,8 @@ import { buildDeps, validateRequiredEnv } from './lib/deps.js';
 import { handleMessage, clearHistory } from './lib/chat.js';
 import { startHealthServer } from './lib/health.js';
 import { generateImage } from './lib/image.js';
-import { logger } from './lib/logger.js';
+import { logger, scrubString } from './lib/logger.js';
+import { CircuitBreaker } from './lib/resilience.js';
 import { summarizeThread } from './lib/summarize.js';
 import { withTraceContext } from './lib/trace.js';
 import {
@@ -66,12 +69,37 @@ const THINKING_REACTION = 'brain';
 // rate-limit Tier 4 (100+/min), so even a long reply stays comfortably inside.
 const STREAM_BUFFER_SIZE = 64;
 
+const MAX_USER_ERROR_LENGTH = 200;
+const IMAGE_FETCH_TIMEOUT_MS = 15_000;
+const MAX_VISION_IMAGE_BYTES = 10 * 1024 * 1024;
+const DEFAULT_RETRY_OPTIONS = { maxRetries: 2, baseDelayMs: 250 };
+
 /**
+ * Scrub secrets and trim overly verbose upstream error dumps before echoing an
+ * error back to a Slack user.
  * @param {unknown} err
  * @returns {string}
  */
-function errorMessage(err) {
-  return err instanceof Error ? err.message : String(err);
+function safeUserError(err) {
+  const raw = err instanceof Error ? err.message : String(err);
+  const cleaned = scrubString(raw).replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length > MAX_USER_ERROR_LENGTH) {
+    return 'An unexpected upstream error occurred. Please try again later.';
+  }
+  return cleaned;
+}
+
+/**
+ * Bolt middleware matching any message mentioning the bot anywhere in its text
+ * (including mid-sentence mentions that Bolt's `directMention` misses).
+ * @param {{ message?: IncomingSlackMessage, context?: SlackContext, next: () => Promise<void> }} args
+ * @returns {Promise<void>}
+ */
+export async function matchBotMention({ message, context, next }) {
+  const botUserId = context?.botUserId;
+  if (botUserId && message?.text && message.text.includes(`<@${botUserId}>`)) {
+    await next();
+  }
 }
 
 // Add a :brain: reaction to the user's message to signal Data is processing.
@@ -137,6 +165,7 @@ async function extractMessageImages(message, botToken) {
     try {
       const res = await fetch(file.url_private, {
         headers: { Authorization: `Bearer ${botToken}` },
+        signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS),
       });
       if (!res.ok) {
         logger.warn(
@@ -145,7 +174,22 @@ async function extractMessageImages(message, botToken) {
         );
         continue;
       }
+      const contentLength = Number(res.headers?.get?.('content-length'));
+      if (Number.isFinite(contentLength) && contentLength > MAX_VISION_IMAGE_BYTES) {
+        logger.warn(
+          { fileId: file.id, contentLength, maxBytes: MAX_VISION_IMAGE_BYTES },
+          'Skipping oversized Slack image attachment'
+        );
+        continue;
+      }
       const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > MAX_VISION_IMAGE_BYTES) {
+        logger.warn(
+          { fileId: file.id, bytes: buf.length, maxBytes: MAX_VISION_IMAGE_BYTES },
+          'Skipping oversized Slack image attachment'
+        );
+        continue;
+      }
       out.push({ mimeType: file.mimetype, data: buf.toString('base64') });
       const sizeKB = (buf.length / 1024).toFixed(1);
       logger.info(
@@ -431,6 +475,7 @@ export function registerHandlers(deps) {
   // `chat` is consumed inside runChatTurn (via `deps`); everything else is used
   // directly by the handlers below.
   const { app, convoStore, geminiClient, geminiImageModel, botName, botToken } = deps;
+  const imageBreaker = deps.imageBreaker || new CircuitBreaker({ name: 'gemini-image' });
 
   app.message(
     traced(
@@ -512,7 +557,7 @@ export function registerHandlers(deps) {
   );
 
   app.message(
-    directMention,
+    matchBotMention,
     traced(
       'direct_mention',
       /** @param {MessageHandlerArgs} args */
@@ -548,7 +593,7 @@ export function registerHandlers(deps) {
 
         if (message.text && /\bdad\s*joke\b/i.test(message.text)) {
           try {
-            const joke = await fetchDadJoke(fetch);
+            const joke = await fetchDadJoke(fetch, DEFAULT_RETRY_OPTIONS);
             const { joke: jokeText, zinger } = formatDadJoke(joke);
             await sayInThread(jokeText);
             if (zinger) {
@@ -565,12 +610,16 @@ export function registerHandlers(deps) {
               { err: error, channel: message.channel },
               'Failed to fetch or post dad joke'
             );
-            await sayInThread(`Encountered an error :( ${error}`);
+            await sayInThread(GENERIC_ERROR_TEXT);
           }
           return;
         }
 
         if (isSummaryTrigger(message)) {
+          if (!message.thread_ts) {
+            await sayInThread(THREAD_SUMMARY_GUIDANCE);
+            return;
+          }
           await runThreadSummary({
             message,
             deps,
@@ -645,6 +694,8 @@ export function registerHandlers(deps) {
               const imageBuffer = await generateImage(prompt, {
                 client: geminiClient,
                 model: geminiImageModel,
+                breaker: imageBreaker,
+                retryOptions: DEFAULT_RETRY_OPTIONS,
               });
               await client.files.uploadV2({
                 token: botToken,
@@ -660,11 +711,15 @@ export function registerHandlers(deps) {
                 { err: error, channelId: command.channel_id, userId: command.user_id },
                 'Error in async image generation'
               );
-              await respond({
-                text: `❌ Image generation failed: ${errorMessage(error)}`,
-                response_type: 'ephemeral',
-                replace_original: false,
-              });
+              try {
+                await respond({
+                  text: `❌ Image generation failed: ${safeUserError(error)}`,
+                  response_type: 'ephemeral',
+                  replace_original: false,
+                });
+              } catch (respondError) {
+                logger.error({ err: respondError }, 'Failed to send async /image error response');
+              }
             }
           });
         } catch (error) {
@@ -674,7 +729,7 @@ export function registerHandlers(deps) {
           );
           try {
             await respond({
-              text: `❌ Error processing command: ${errorMessage(error)}`,
+              text: `❌ Error processing command: ${safeUserError(error)}`,
               response_type: 'ephemeral',
             });
           } catch (respondError) {
@@ -685,9 +740,8 @@ export function registerHandlers(deps) {
     )
   );
 
-  // Let a user wipe their own conversation history. History is keyed by user id
-  // alone, so this resets Data's memory of the user everywhere, not just the
-  // channel the command was invoked from. Reply is ephemeral so it stays quiet.
+  // Let a user wipe their own conversation history (both DM history and
+  // current channel-scoped history). Reply is ephemeral so it stays quiet.
   app.command(
     '/forget',
     traced(
@@ -696,8 +750,14 @@ export function registerHandlers(deps) {
       async ({ command, ack, respond }) => {
         try {
           await ack();
-          await clearHistory(command.user_id, { convoStore });
-          logger.info({ userId: command.user_id }, 'Cleared conversation history for user');
+          await clearHistory(command.user_id, {
+            convoStore,
+            channelId: command.channel_id,
+          });
+          logger.info(
+            { userId: command.user_id, channelId: command.channel_id },
+            'Cleared conversation history for user'
+          );
           await respond({
             text: 'My memory of our previous conversation has been erased. I am now a blank slate, ready to begin anew. How may I assist you?',
             response_type: 'ephemeral',
@@ -709,7 +769,7 @@ export function registerHandlers(deps) {
           );
           try {
             await respond({
-              text: `❌ I was unable to clear our conversation history: ${errorMessage(error)}`,
+              text: `❌ I was unable to clear our conversation history: ${safeUserError(error)}`,
               response_type: 'ephemeral',
             });
           } catch (respondError) {
@@ -729,14 +789,18 @@ export async function start(deps = buildDeps()) {
   /** @type {{ close: () => Promise<void> } | null} */
   let healthServer = null;
   let botReady = false;
+  let shuttingDown = false;
 
-  // Graceful shutdown
+  // Graceful shutdown (idempotent so repeated signals don't double-stop).
   /**
    * @param {string} signal
+   * @param {number} [exitCode]
    */
-  const shutdown = async (signal) => {
+  const shutdown = async (signal, exitCode = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     botReady = false;
-    logger.info({ signal }, 'Received shutdown signal, stopping app');
+    logger.info({ signal, exitCode }, 'Received shutdown signal, stopping app');
     try {
       await deps.app.stop();
     } catch (err) {
@@ -749,13 +813,22 @@ export async function start(deps = buildDeps()) {
         logger.error({ err, signal }, 'Error while closing health server');
       });
     }
-    process.exit(0);
+    if (typeof deps.convoStore.disconnect === 'function') {
+      await deps.convoStore.disconnect().catch((err) => {
+        logger.error({ err, signal }, 'Error while disconnecting convoStore');
+      });
+    }
+    process.exit(exitCode);
   };
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT', 0));
+  process.on('SIGTERM', () => shutdown('SIGTERM', 0));
   process.on('uncaughtException', (err) => {
     logger.fatal({ err }, 'Uncaught exception');
-    shutdown('uncaughtException');
+    shutdown('uncaughtException', 1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    logger.fatal({ err: reason }, 'Unhandled promise rejection');
+    shutdown('unhandledRejection', 1);
   });
 
   if (deps.healthPort !== undefined) {
@@ -776,9 +849,10 @@ export async function start(deps = buildDeps()) {
   logger.info({ port }, 'Bot is alive');
 }
 
-// Only boot the bot when this module is run directly. This is what lets the
-// test suite import app.js without triggering env validation or Slack connect.
-const isMain = import.meta.url === `file://${process.argv[1]}`;
+// Only boot the bot when this module is run directly. Using pathToFileURL +
+// path.resolve keeps the check portable across Windows and POSIX paths.
+const isMain =
+  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isMain) {
   validateRequiredEnv();
   start();

@@ -393,3 +393,59 @@ test('handleMessage still rejects truly empty (no text, no images) input', async
   assert.match(reply.text, /cannot process an empty message/);
   assert.strictEqual(chat.calls.length, 0);
 });
+
+test('handleMessage isolates public/private channel history from DM history', async () => {
+  const chat = makeFakeChat({ reply: 'noted' });
+  const convoStore = makeFakeConvoStore();
+
+  await handleMessage(
+    { text: 'private DM secret', user: 'U1', channel: 'D1', channel_type: 'im' },
+    { chat, convoStore }
+  );
+  await handleMessage(
+    { text: 'public channel question', user: 'U1', channel: 'C1', channel_type: 'channel' },
+    { chat, convoStore }
+  );
+
+  // Channel call must not see DM history.
+  assert.deepStrictEqual(chat.calls[1].messages, [
+    { role: 'user', content: 'public channel question' },
+  ]);
+  assert.ok(await convoStore.get('convo:U1'));
+  assert.ok(await convoStore.get('convo:U1:channel:C1'));
+
+  // clearHistory with channelId clears both scopes.
+  await clearHistory('U1', { convoStore, channelId: 'C1' });
+  assert.strictEqual(await convoStore.get('convo:U1'), undefined);
+  assert.strictEqual(await convoStore.get('convo:U1:channel:C1'), undefined);
+});
+
+test('clearHistory serializes behind an in-flight handleMessage so erased history is not resurrected', async () => {
+  const convoStore = makeFakeConvoStore();
+  /** @type {() => void} */
+  let releaseChat = () => {};
+  const chatStarted = new Promise((resolve) => {
+    releaseChat = () => resolve(undefined);
+  });
+  /** @type {() => void} */
+  let finishChat = () => {};
+  const chatGate = new Promise((resolve) => {
+    finishChat = () => resolve(undefined);
+  });
+
+  const chat = {
+    async chat() {
+      releaseChat();
+      await chatGate;
+      return { text: 'late reply' };
+    },
+  };
+
+  const turnPromise = handleMessage({ text: 'secret', user: 'U1' }, { chat, convoStore });
+  await chatStarted;
+  const clearPromise = clearHistory('U1', { convoStore });
+  finishChat();
+
+  await Promise.all([turnPromise, clearPromise]);
+  assert.strictEqual(await convoStore.get('convo:U1'), undefined);
+});

@@ -182,7 +182,7 @@ test('formatDadJoke appends the punchline emoji and respects rng for zinger', ()
 });
 
 test('fetchDadJoke uses the injected fetch and returns the joke text', async () => {
-  /** @type {Array<{ url: string, opts?: { headers?: Record<string, string> } }>} */
+  /** @type {Array<{ url: string, opts?: { headers?: Record<string, string>, signal?: AbortSignal } }>} */
   const calls = [];
   /** @type {import('../lib/types.js').FetchLike} */
   const fakeFetch = async (url, opts) => {
@@ -194,4 +194,29 @@ test('fetchDadJoke uses the injected fetch and returns the joke text', async () 
   assert.strictEqual(calls.length, 1);
   assert.match(calls[0].url, /icanhazdadjoke/);
   assert.strictEqual(calls[0].opts?.headers?.Accept, 'text/plain');
+  assert.ok(calls[0].opts?.signal instanceof AbortSignal);
+});
+
+test('fetchDadJoke throws on non-OK HTTP status and retries transient 5xx responses', async () => {
+  let attempts = 0;
+  /** @type {import('../lib/types.js').FetchLike} */
+  const flakyFetch = async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return { ok: false, status: 502, text: async () => '<html>Bad Gateway</html>' };
+    }
+    return { ok: true, status: 200, text: async () => 'Recovered joke' };
+  };
+
+  const joke = await fetchDadJoke(flakyFetch, { maxRetries: 1, sleep: async () => {} });
+  assert.strictEqual(joke, 'Recovered joke');
+  assert.strictEqual(attempts, 2);
+
+  await assert.rejects(
+    () =>
+      fetchDadJoke(async () => ({ ok: false, status: 500, text: async () => 'error' }), {
+        maxRetries: 0,
+      }),
+    /HTTP 500/
+  );
 });

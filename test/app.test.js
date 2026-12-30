@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert';
 
-import { runChatTurn, runThreadSummary, makeStreamSink, registerHandlers, start } from '../app.js';
+import {
+  matchBotMention,
+  runChatTurn,
+  runThreadSummary,
+  makeStreamSink,
+  registerHandlers,
+  start,
+} from '../app.js';
 import { logger } from '../lib/logger.js';
 
 /** @typedef {import('../lib/types.js').AppDeps} AppDeps */
@@ -462,7 +469,8 @@ test('runChatTurn fetches supported image attachments with the bot token and pas
   });
 
   assert.strictEqual(fetchCalls.length, 3);
-  assert.deepStrictEqual(fetchCalls[0].opts, { headers: { Authorization: 'Bearer xoxb-test' } });
+  assert.deepStrictEqual(fetchCalls[0].opts?.headers, { Authorization: 'Bearer xoxb-test' });
+  assert.ok(fetchCalls[0].opts?.signal instanceof AbortSignal);
   const userTurn = chat.calls[0].messages.at(-1);
   assert.ok(userTurn);
   assert.deepStrictEqual(userTurn.images, [
@@ -915,7 +923,7 @@ test('mention handler logs a failed zinger post without throwing', async (t) => 
   assert.match(String(errors.at(-1)?.[1]), /zinger/);
 });
 
-test('mention handler reports dad joke fetch failures in-thread', async (t) => {
+test('mention handler reports dad joke fetch failures in-thread in character', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => {
     throw new Error('offline');
   });
@@ -923,7 +931,40 @@ test('mention handler reports dad joke fetch failures in-thread', async (t) => {
   assert.ok(app.handlers.mention);
   const { say, args } = mentionArgs({ ...baseMessage, text: '<@B1> dad joke' });
   await app.handlers.mention(args);
-  assert.match(asPayloadObj(say.calls[0]).text || '', /Encountered an error.*offline/);
+  assert.match(asPayloadObj(say.calls[0]).text || '', /neural pathways/);
+});
+
+test('matchBotMention matches both leading and mid-sentence bot mentions', async () => {
+  let called = 0;
+  const next = async () => {
+    called += 1;
+  };
+  await matchBotMention({
+    message: { text: '<@B1> hello' },
+    context: { botUserId: 'B1' },
+    next,
+  });
+  await matchBotMention({
+    message: { text: 'Hey <@B1>, what do you think?' },
+    context: { botUserId: 'B1' },
+    next,
+  });
+  await matchBotMention({
+    message: { text: 'Hey <@OTHER>, what do you think?' },
+    context: { botUserId: 'B1' },
+    next,
+  });
+  assert.strictEqual(called, 2);
+});
+
+test('mention handler gives summary guidance when invoked outside a thread', async () => {
+  const { app, chat } = setupHandlers();
+  assert.ok(app.handlers.mention);
+  const { say, args } = mentionArgs({ ...baseMessage, text: '<@B1> summarize this thread' });
+  await app.handlers.mention(args);
+  assert.strictEqual(say.calls.length, 1);
+  assert.match(asPayloadObj(say.calls[0]).text || '', /from within the thread/);
+  assert.strictEqual(chat.calls.length, 0);
 });
 
 test('mention handler summarizes the thread, streaming via sayStream when enabled', async () => {
@@ -1066,7 +1107,7 @@ test('/image generates and uploads the image to the channel', async () => {
   assert.strictEqual(cmd.uploads[0].title, 'a starship');
 });
 
-test('/image reports async generation failures ephemerally', async () => {
+test('/image reports async generation failures ephemerally and survives respond errors', async () => {
   const { app } = setupHandlers({ geminiClient: makeFakeGemini({ fail: true }) });
   const cmd = makeCommandArgs({ text: 'a starship' });
   await app.handlers.commands['/image'](cmd.args);
@@ -1075,6 +1116,87 @@ test('/image reports async generation failures ephemerally', async () => {
   assert.strictEqual(cmd.uploads.length, 0);
   assert.match(cmd.responses.at(-1)?.text || '', /Image generation failed: quota exceeded/);
   assert.strictEqual(cmd.responses.at(-1)?.replace_original, false);
+
+  // If the follow-up respond() fails during async error handling, it must not throw unhandled.
+  const failingRespond = makeCommandArgs({ text: 'a starship' });
+  let respondCalls = 0;
+  failingRespond.args.respond = async () => {
+    respondCalls += 1;
+    if (respondCalls >= 2) throw new Error('response_url expired');
+  };
+  await app.handlers.commands['/image'](failingRespond.args);
+  await flushMicrotasks();
+  assert.strictEqual(respondCalls, 2);
+});
+
+test('/image scrubs secrets and truncates verbose errors before replying', async () => {
+  const secretFail = {
+    models: {
+      async generateContent() {
+        throw new Error('Auth failed with Bearer secret_token_xyz');
+      },
+    },
+  };
+  const { app } = setupHandlers({ geminiClient: secretFail });
+  const cmd = makeCommandArgs({ text: 'a nebula' });
+  await app.handlers.commands['/image'](cmd.args);
+  await flushMicrotasks();
+
+  const text = cmd.responses.at(-1)?.text || '';
+  assert.ok(!text.includes('secret_token_xyz'));
+  assert.match(text, /Bearer \[REDACTED\]/);
+});
+
+test('runChatTurn skips oversized image attachments based on content-length or body size', async (t) => {
+  t.mock.method(
+    globalThis,
+    'fetch',
+    /** @param {string | URL | Request} url */
+    async (url) => {
+      const u = String(url);
+      if (u.endsWith('/big-header')) {
+        return /** @type {Response} */ (
+          /** @type {unknown} */ ({
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-length': String(12 * 1024 * 1024) }),
+            async arrayBuffer() {
+              throw new Error('should not download body');
+            },
+          })
+        );
+      }
+      return /** @type {Response} */ (
+        /** @type {unknown} */ ({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          async arrayBuffer() {
+            return new Uint8Array(10 * 1024 * 1024 + 1).buffer;
+          },
+        })
+      );
+    }
+  );
+  const chat = makeFakeChat();
+  const deps = makeDeps({ chat });
+  const say = makeSay();
+
+  await runChatTurn({
+    message: {
+      ...baseMessage,
+      text: 'check these',
+      files: [
+        { id: 'F1', mimetype: 'image/png', url_private: 'https://files/big-header' },
+        { id: 'F2', mimetype: 'image/png', url_private: 'https://files/big-body' },
+      ],
+    },
+    say,
+    deps,
+    errorLabel: 'test:',
+  });
+
+  assert.strictEqual(chat.calls[0].messages.at(-1)?.images, undefined);
 });
 
 test('/image reports an error when ack fails, and survives respond failing too', async () => {
@@ -1139,25 +1261,55 @@ test('start registers handlers, starts the app, and wires graceful shutdown', as
   /** @type {number | string | null} */
   let started = null;
   let stops = 0;
+  let disconnects = 0;
   app.start = async (port) => {
     started = port ?? null;
   };
   app.stop = async () => {
     stops += 1;
-    if (stops === 2) throw new Error('already stopped');
   };
 
-  await start(makeDeps({ app }));
+  const convoStore = Object.assign(makeFakeConvoStore(), {
+    async disconnect() {
+      disconnects += 1;
+    },
+  });
+
+  await start(makeDeps({ app, convoStore }));
 
   assert.ok(started !== null);
   assert.strictEqual(typeof app.handlers.message, 'function');
-  assert.deepStrictEqual(Object.keys(listeners).sort(), ['SIGINT', 'SIGTERM', 'uncaughtException']);
+  assert.deepStrictEqual(Object.keys(listeners).sort(), [
+    'SIGINT',
+    'SIGTERM',
+    'uncaughtException',
+    'unhandledRejection',
+  ]);
 
+  // Repeated signals are idempotent: only the first triggers stop/disconnect/exit.
   await listeners.SIGINT();
   await listeners.SIGTERM();
+  assert.strictEqual(stops, 1);
+  assert.strictEqual(disconnects, 1);
+  assert.strictEqual(exit.mock.callCount(), 1);
+  assert.deepStrictEqual(exit.mock.calls[0].arguments, [0]);
+
+  // Fatal errors exit with code 1 in a fresh start() instance.
+  const app2 = makeFakeBoltApp();
+  app2.stop = async () => {
+    throw new Error('stop error');
+  };
+  await start(makeDeps({ app: app2 }));
   listeners.uncaughtException(new Error('kaboom'));
   await flushMicrotasks();
-  assert.strictEqual(stops, 3);
+  assert.strictEqual(exit.mock.callCount(), 2);
+  assert.deepStrictEqual(exit.mock.calls[1].arguments, [1]);
+
+  // Unhandled promise rejection also exits with code 1.
+  const app3 = makeFakeBoltApp();
+  await start(makeDeps({ app: app3 }));
+  listeners.unhandledRejection(new Error('unhandled'));
+  await flushMicrotasks();
   assert.strictEqual(exit.mock.callCount(), 3);
-  assert.deepStrictEqual(exit.mock.calls[0].arguments, [0]);
+  assert.deepStrictEqual(exit.mock.calls[2].arguments, [1]);
 });

@@ -194,3 +194,50 @@ test('buildSummaryPrompt wraps the transcript with instructions', () => {
   assert.match(prompt, /Do not invent details/);
   assert.ok(!prompt.includes('truncated'));
 });
+
+test('summarizeThread paginates conversations.replies, keeps most recent messages, and resolves piped mentions', async () => {
+  /** @type {Array<string | undefined>} */
+  const cursors = [];
+  const page1 = Array.from({ length: 150 }, (_, i) => ({
+    ts: `1.${i}`,
+    user: 'U1',
+    text: `old message ${i}`,
+  }));
+  const page2 = Array.from({ length: 100 }, (_, i) => ({
+    ts: `2.${i}`,
+    user: 'U2',
+    text: i === 99 ? 'latest decision with <@U1|geordi>' : `recent message ${i}`,
+  }));
+
+  const client = {
+    conversations: {
+      /** @param {{ channel: string, ts: string, limit?: number, cursor?: string }} args */
+      async replies(args) {
+        cursors.push(args.cursor);
+        if (!args.cursor) {
+          return {
+            messages: page1,
+            has_more: true,
+            response_metadata: { next_cursor: 'page-2' },
+          };
+        }
+        return { messages: page2, has_more: false };
+      },
+    },
+    users: {
+      /** @param {{ user: string }} args */
+      async info(args) {
+        return { user: USERS[args.user] };
+      },
+    },
+  };
+  const chat = makeFakeChat({ reply: 'Summary of recent messages.' });
+
+  const result = await summarizeThread({ client, chat, ...BASE_ARGS });
+  assert.strictEqual(result.text, 'Summary of recent messages.');
+  assert.deepStrictEqual(cursors, [undefined, 'page-2']);
+  const prompt = chat.calls[0].messages[0].content;
+  assert.ok(!prompt.includes('old message 0'), 'oldest messages dropped when > 200');
+  assert.match(prompt, /latest decision with @geordi/);
+  assert.match(prompt, /truncated/);
+});

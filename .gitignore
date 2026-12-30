@@ -13,6 +13,7 @@ lcov.info
 
 # Local environment and credentials
 run_bot.ps1
+start-with-tracing.sh
 *.env
 .env.*
 !.env.example

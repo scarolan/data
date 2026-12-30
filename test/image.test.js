@@ -100,3 +100,20 @@ test('generateImage warns when the generated image exceeds SLACK_FILE_SIZE_WARN_
   assert.strictEqual(buf.length, SLACK_FILE_SIZE_WARN_BYTES + 1);
   assert.ok(warnings.some((w) => /very large/i.test(w)));
 });
+
+test('generateImage enforces timeoutMs and records error metrics on timeout', async () => {
+  const hangingClient = {
+    models: {
+      generateContent: () => new Promise(() => {}),
+    },
+  };
+  await assert.rejects(
+    () =>
+      generateImage('slow nebula', {
+        client: hangingClient,
+        model: 'gemini-3.1-flash-image',
+        timeoutMs: 15,
+      }),
+    /timed out after 15ms/
+  );
+});

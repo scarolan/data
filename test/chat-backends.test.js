@@ -342,3 +342,84 @@ test('Gemini chatStream emits deltas via onDelta and returns the full text', asy
   assert.deepStrictEqual(calls[0].config, { systemInstruction: 'You are Data.' });
   assert.deepStrictEqual(calls[0].contents, [{ role: 'user', parts: [{ text: 'hi' }] }]);
 });
+
+test('Ollama and Gemini chatStream trip the circuit breaker on mid-stream errors and enforce timeoutMs', async () => {
+  const { CircuitBreaker, CircuitOpenError } = await import('../lib/resilience.js');
+
+  const ollamaBreaker = new CircuitBreaker({
+    name: 'ollama-stream-test',
+    failureThreshold: 1,
+    resetTimeoutMs: 60_000,
+  });
+  const failingOllama = makeOllamaChat({
+    model: 'gemma4',
+    breaker: ollamaBreaker,
+    client: /** @type {OllamaClientLike} */ (
+      /** @type {unknown} */ ({
+        async chat() {
+          return (async function* () {
+            yield { message: { content: 'hi ' } };
+            throw new Error('mid-stream crash');
+          })();
+        },
+      })
+    ),
+  });
+  await assert.rejects(
+    () =>
+      failingOllama.chatStream({ messages: [{ role: 'user', content: 'hi' }], onDelta: () => {} }),
+    /mid-stream crash/
+  );
+  await assert.rejects(
+    () =>
+      failingOllama.chatStream({ messages: [{ role: 'user', content: 'hi' }], onDelta: () => {} }),
+    CircuitOpenError
+  );
+
+  const geminiBreaker = new CircuitBreaker({
+    name: 'gemini-stream-test',
+    failureThreshold: 1,
+    resetTimeoutMs: 60_000,
+  });
+  const failingGemini = makeGeminiChat({
+    model: 'gemini-3-flash-latest',
+    breaker: geminiBreaker,
+    client: {
+      models: {
+        async generateContent() {
+          return { text: '' };
+        },
+        async generateContentStream() {
+          return (async function* () {
+            yield { text: 'part ' };
+            throw new Error('gemini stream drop');
+          })();
+        },
+      },
+    },
+  });
+  await assert.rejects(
+    () =>
+      failingGemini.chatStream({ messages: [{ role: 'user', content: 'hi' }], onDelta: () => {} }),
+    /gemini stream drop/
+  );
+  await assert.rejects(
+    () =>
+      failingGemini.chatStream({ messages: [{ role: 'user', content: 'hi' }], onDelta: () => {} }),
+    CircuitOpenError
+  );
+
+  const slowOllama = makeOllamaChat({
+    model: 'gemma4',
+    timeoutMs: 20,
+    client: /** @type {OllamaClientLike} */ (
+      /** @type {unknown} */ ({
+        chat: () => new Promise(() => {}),
+      })
+    ),
+  });
+  await assert.rejects(
+    () => slowOllama.chat({ messages: [{ role: 'user', content: 'hi' }] }),
+    /timed out after 20ms/
+  );
+});
