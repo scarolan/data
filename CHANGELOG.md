@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.5.0...data-bolt-js-slack-chatbot-v2.6.0) (2026-12-30)
+
+
+### Features
+
+* add Ode to Spot poetry mode for poem and ode requests ([890d3fb](https://github.com/scarolan/data/commit/890d3fbeec4de3c26c75c759fd6ae10b520c2716)), closes [#73](https://github.com/scarolan/data/issues/73)
+
 ## [2.5.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.4.0...data-bolt-js-slack-chatbot-v2.5.0) (2026-12-30)
 
 
