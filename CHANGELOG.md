@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.8.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.7.0...data-bolt-js-slack-chatbot-v2.8.0) (2026-12-31)
+
+
+### Features
+
+* add bot status and diagnostics command (/status and @Data status) ([ed8dddd](https://github.com/scarolan/data/commit/ed8dddd8ff732890200f0a5c4b8a5b76a88ac87f)), closes [#71](https://github.com/scarolan/data/issues/71)
+
+
+### Bug Fixes
+
+* rename /status slash command to /diag ([f703bb6](https://github.com/scarolan/data/commit/f703bb668285ba847ee75cae7b676cc58a86d459))
+
 ## [2.7.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.6.0...data-bolt-js-slack-chatbot-v2.7.0) (2026-12-30)
 
 
