@@ -16,6 +16,9 @@ features:
     - command: /forget
       description: Erase your conversation history with Data
       should_escape: false
+    - command: /status
+      description: Show Data's runtime status and diagnostics
+      should_escape: false
     - command: /trivia
       description: Play Star Trek & tech trivia with Data
       usage_hint: '[trek|deep-cuts|scifi|tech|scores]'

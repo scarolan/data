@@ -41,6 +41,7 @@ lib/
   responses.js             # Pure trigger-word matchers, help text, dad joke, Asimov rules
   chat.js                  # handleMessage — backend-agnostic, history in convoStore
   chat-backends.js         # makeOllamaChat() / makeGeminiChat() adapter factories
+  status.js                # /status & @Data status runtime diagnostics + LCARS card + redaction
   stream-sink.js           # makeStreamSink (native thread stream) & makeFlatStreamSink (flat DM post+update)
   summarize.js             # summarizeThread — fetch + transcript + one-shot LLM briefing
   trivia.js                # /trivia & @Data trivia game engine, LCARS Block Kit cards, Redis leaderboard
@@ -98,6 +99,7 @@ Pick the backend with `CHAT_BACKEND=ollama|gemini`. System message is bound at a
 3. **Slash commands**
    - `app.command('/image')` — Image generation via Gemini
    - `app.command('/forget')` — Wipe the invoking user's conversation history (calls `clearHistory`)
+   - `app.command('/status')` — Ephemeral LCARS runtime status and diagnostics report (also invokable via `@Data status`)
    - `app.command('/trivia')` — Interactive LCARS trivia mini-game (`trek`, `deep-cuts`, `scifi`, `tech`, `scores`) with Block Kit A/B/C/D buttons and Redis leaderboard (also invokable via `@Data trivia`)
 
 ## Environment Variables

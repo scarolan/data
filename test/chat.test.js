@@ -397,7 +397,7 @@ test('handleMessage with bypassHistory skips reading and writing convoStore', as
   ]);
 });
 
-test('getHistoryTurnCount returns stored DM turn pairs for a user', async () => {
+test('getHistoryTurnCount returns stored DM and channel turn pairs for a user', async () => {
   const convoStore = makeFakeConvoStore({
     'convo:U1': [
       { role: 'user', content: 'hi' },
@@ -405,8 +405,16 @@ test('getHistoryTurnCount returns stored DM turn pairs for a user', async () => 
       { role: 'user', content: 'how are you?' },
       { role: 'assistant', content: 'functioning within normal parameters' },
     ],
+    'convo:U1:channel:C1': [
+      { role: 'user', content: 'channel hi' },
+      { role: 'assistant', content: 'channel hello' },
+    ],
   });
   assert.strictEqual(await getHistoryTurnCount('U1', { convoStore }), 2);
+  assert.strictEqual(
+    await getHistoryTurnCount('U1', { convoStore, channelId: 'C1', channelType: 'channel' }),
+    1
+  );
   assert.strictEqual(await getHistoryTurnCount('U2', { convoStore }), 0);
   assert.strictEqual(await getHistoryTurnCount(undefined, { convoStore }), 0);
 });

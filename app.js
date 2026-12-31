@@ -27,6 +27,7 @@ import {
 import { generateImage } from './lib/image.js';
 import { logger, scrubString } from './lib/logger.js';
 import { CircuitBreaker } from './lib/resilience.js';
+import { handleStatusCommand, handleStatusMention, isStatusRequest } from './lib/status.js';
 import { makeFlatStreamSink, makeStreamSink } from './lib/stream-sink.js';
 import { summarizeThread } from './lib/summarize.js';
 import { withTraceContext } from './lib/trace.js';
@@ -497,19 +498,25 @@ function traced(handler, fn) {
 }
 
 /**
- * Handle built-in direct-mention commands (`help`, `the rules`, `trivia`, `dad joke`).
+ * Handle built-in direct-mention commands (`help`, `status`, `the rules`, `trivia`, `dad joke`).
  * Returns true if the mention was handled and should not fall through to the LLM.
  * @param {{
  *   message: IncomingSlackMessage,
  *   sayInThread: SayFn,
  *   botName: string,
  *   triviaStore: import('./lib/types.js').KeyValueStore,
+ *   deps: AppDeps,
  * }} params
  * @returns {Promise<boolean>}
  */
-async function handleMentionCommand({ message, sayInThread, botName, triviaStore }) {
+async function handleMentionCommand({ message, sayInThread, botName, triviaStore, deps }) {
   if (isHelpRequest(message.text)) {
     await sayInThread(buildHelpText(botName));
+    return true;
+  }
+
+  if (isStatusRequest(message.text)) {
+    await handleStatusMention({ message, say: sayInThread, deps });
     return true;
   }
 
@@ -680,6 +687,7 @@ export function registerHandlers(deps) {
             sayInThread: replySay,
             botName: botName || 'Data',
             triviaStore,
+            deps,
           })
         ) {
           return;
@@ -857,6 +865,17 @@ export function registerHandlers(deps) {
             logger.error({ err: respondError }, 'Failed to send /forget error response');
           }
         }
+      }
+    )
+  );
+
+  app.command(
+    '/status',
+    traced(
+      'command:/status',
+      /** @param {CommandHandlerArgs} args */
+      async ({ command, ack, respond }) => {
+        await handleStatusCommand({ command, ack, respond, deps });
       }
     )
   );

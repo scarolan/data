@@ -749,6 +749,7 @@ test('registerHandlers registers message, mention, slash command, event and acti
   assert.deepStrictEqual(Object.keys(app.handlers.commands).sort(), [
     '/forget',
     '/image',
+    '/status',
     '/trivia',
   ]);
   assert.deepStrictEqual(Object.keys(app.handlers.events).sort(), ['app_home_opened']);
@@ -1555,6 +1556,63 @@ test('/forget reports store failures, and survives respond failing too', async (
 
   const both = makeCommandArgs({}, { respondThrows: true });
   await assert.doesNotReject(app.handlers.commands['/forget'](both.args));
+});
+
+// --- /status and @Data status -----------------------------------------------
+
+test('@Data status replies in-thread with diagnostics and bypasses the LLM', async () => {
+  const convoStore = makeFakeConvoStore();
+  await convoStore.set('convo:U1', [
+    { role: 'user', content: 'hello' },
+    { role: 'assistant', content: 'greetings' },
+  ]);
+  let chatCalled = false;
+  const { app } = setupHandlers({
+    convoStore,
+    streamReplies: true,
+    memoryTtlHours: 12,
+    chat: {
+      backend: 'ollama',
+      model: 'gemma4:26b-a4b-it-qat',
+      async chat() {
+        chatCalled = true;
+        return { text: 'should not be called' };
+      },
+    },
+  });
+  assert.ok(app.handlers.mention);
+
+  const { say, args } = mentionArgs({ ...baseMessage, text: '<@B1> status' });
+  await app.handlers.mention(args);
+
+  assert.strictEqual(chatCalled, false);
+  assert.strictEqual(say.calls.length, 1);
+  const reply = asPayloadObj(say.calls[0]);
+  assert.strictEqual(reply.thread_ts, '111.222');
+  assert.match(reply.text || '', /Positronic diagnostics nominal/);
+  assert.match(reply.text || '', /ollama \(gemma4:26b-a4b-it-qat\)/);
+  assert.match(reply.text || '', /TTL: 12 hours/);
+});
+
+test('/status replies ephemerally and reports degraded Redis without throwing', async () => {
+  const failingStore = makeFakeConvoStore();
+  failingStore.get = async () => {
+    throw new Error('ECONNREFUSED redis://user:topsecret@redis:6379');
+  };
+  const { app } = setupHandlers({
+    convoStore: failingStore,
+    streamReplies: false,
+    botToken: 'xoxb-never-expose-me',
+  });
+  const cmd = makeCommandArgs({});
+  await app.handlers.commands['/status'](cmd.args);
+
+  assert.strictEqual(cmd.acked, 1);
+  assert.strictEqual(cmd.responses.length, 1);
+  assert.strictEqual(cmd.responses[0].response_type, 'ephemeral');
+  assert.match(cmd.responses[0].text, /Positronic diagnostics degraded/);
+  assert.ok(!JSON.stringify(cmd.responses[0]).includes('topsecret'));
+  assert.ok(!JSON.stringify(cmd.responses[0]).includes('xoxb-never-expose-me'));
 });
 
 // --- App Home ---------------------------------------------------------------

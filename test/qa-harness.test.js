@@ -89,6 +89,20 @@ test('createLocalQaSession executeLine handles all interactive commands', async 
   assert.ok(img.events.some((e) => e.kind === 'ephemeral'));
   assert.ok(img.events.some((e) => e.kind === 'file_upload' && e.filename === 'gemini-image.png'));
 
+  const statusCmd = await session.executeLine('/status');
+  assert.ok(
+    statusCmd.events.some(
+      (e) => e.kind === 'ephemeral' && e.text?.includes('Positronic diagnostics nominal')
+    )
+  );
+
+  const statusMention = await session.executeLine('mention status');
+  assert.ok(
+    statusMention.events.some(
+      (e) => e.kind === 'say' && e.text?.includes('Positronic diagnostics nominal')
+    )
+  );
+
   const forget = await session.executeLine('/forget');
   assert.ok(forget.events.some((e) => e.kind === 'ephemeral' && e.text?.includes('erased')));
 });
