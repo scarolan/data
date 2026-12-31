@@ -489,7 +489,7 @@ test('runChatTurn fetches supported image attachments with the bot token and pas
   assert.deepStrictEqual(say.calls, ['Affirmative.']);
 });
 
-test('runChatTurn skips unsupported attachments without fetching', async (t) => {
+test('runChatTurn skips unsupported binary attachments without fetching', async (t) => {
   const fetchMock = t.mock.method(globalThis, 'fetch', async () => fakeFetchResponse());
   const chat = makeFakeChat();
   const deps = makeDeps({ chat });
@@ -498,7 +498,14 @@ test('runChatTurn skips unsupported attachments without fetching', async (t) => 
   await runChatTurn({
     message: {
       ...baseMessage,
-      files: [{ id: 'F1', mimetype: 'text/plain', url_private: 'https://files/txt' }],
+      files: [
+        {
+          id: 'F1',
+          name: 'doc.pdf',
+          mimetype: 'application/pdf',
+          url_private: 'https://files/pdf',
+        },
+      ],
     },
     say,
     deps,
@@ -507,6 +514,77 @@ test('runChatTurn skips unsupported attachments without fetching', async (t) => 
 
   assert.strictEqual(fetchMock.mock.callCount(), 0);
   assert.strictEqual(chat.calls[0].messages.at(-1)?.images, undefined);
+});
+
+test('runChatTurn appends supported text file attachments to the prompt without persisting bodies', async (t) => {
+  t.mock.method(
+    globalThis,
+    'fetch',
+    /** @param {string | URL | Request} url */
+    async (url) => {
+      const urlStr = String(url);
+      if (urlStr.endsWith('/img')) return fakeFetchResponse({ body: 'png-bytes' });
+      return fakeFetchResponse({ body: 'ERROR: warp core breach\n' });
+    }
+  );
+  const chat = makeFakeChat({ reply: 'Check line 1.' });
+  const convoStore = makeFakeConvoStore();
+  const deps = makeDeps({ chat, convoStore });
+  const say = makeSay();
+
+  await runChatTurn({
+    message: {
+      ...baseMessage,
+      text: 'Why is this failing?',
+      files: [
+        { id: 'F1', name: 'shot.png', mimetype: 'image/png', url_private: 'https://files/img' },
+        { id: 'F2', name: 'app.log', mimetype: 'text/plain', url_private: 'https://files/log' },
+      ],
+    },
+    say,
+    deps,
+    errorLabel: 'test:',
+  });
+
+  const sentTurn = chat.calls[0].messages.at(-1);
+  assert.ok(sentTurn);
+  assert.match(sentTurn.content, /^Why is this failing\?/);
+  assert.match(sentTurn.content, /--- Attached file: app\.log ---/);
+  assert.match(sentTurn.content, /ERROR: warp core breach/);
+  assert.strictEqual(sentTurn.images?.length, 1);
+
+  const stored = await convoStore.get('convo:U1');
+  assert.deepStrictEqual(stored, [
+    { role: 'user', content: 'Why is this failing?' },
+    { role: 'assistant', content: 'Check line 1.' },
+  ]);
+
+  // File-only upload (empty message text) also reaches the LLM without storing file body.
+  await runChatTurn({
+    message: {
+      ...baseMessage,
+      text: '',
+      files: [
+        {
+          id: 'F3',
+          name: 'only.log',
+          mimetype: 'application/octet-stream',
+          url_private: 'https://files/only',
+        },
+      ],
+    },
+    say,
+    deps,
+    errorLabel: 'test:',
+  });
+
+  const secondTurn = chat.calls[1].messages.at(-1);
+  assert.match(secondTurn?.content || '', /--- Attached file: only\.log ---/);
+  const updated = await convoStore.get('convo:U1');
+  assert.deepStrictEqual(updated?.slice(-2), [
+    { role: 'user', content: '[Attached file: only.log]' },
+    { role: 'assistant', content: 'Check line 1.' },
+  ]);
 });
 
 test('runChatTurn tolerates a failing reaction removal', async () => {

@@ -41,9 +41,11 @@ lib/
   responses.js             # Pure trigger-word matchers, help text, dad joke, Asimov rules
   chat.js                  # handleMessage — backend-agnostic, history in convoStore
   chat-backends.js         # makeOllamaChat() / makeGeminiChat() adapter factories
+  files.js                 # Slack image + UTF-8 text/code/log attachment extraction & limits
   status.js                # /diag & @Data status runtime diagnostics + LCARS card + redaction
   stream-sink.js           # makeStreamSink (native thread stream) & makeFlatStreamSink (flat DM post+update)
-  summarize.js             # summarizeThread — fetch + transcript + one-shot LLM briefing
+  thread.js                # Shared thread transcript fetching, name resolution, & multi-user thread context
+  summarize.js             # summarizeThread — one-shot LLM thread briefing built on lib/thread.js
   trivia.js                # /trivia & @Data trivia game engine, LCARS Block Kit cards, Redis leaderboard
   trivia-bank.js           # Curated 75-question trivia bank (Star Trek, deep cuts, sci-fi, tech)
   image.js                 # generateImage via Gemini (client + model injected)
@@ -141,9 +143,12 @@ Loaded from `.env` via dotenv (see `.env.example`).
 - **icanhazdadjoke.com** — Dad jokes endpoint
 - **Redis** — Conversation history persistence
 
-## Vision
+## Vision & File Attachments
 
-When an incoming message has image attachments, `app.js::extractMessageImages` fetches each via the Slack file URL with the bot token, base64-encodes them, and attaches as `images: [{ mimeType, data }]` on the canonical user turn. Adapters translate to Ollama's `message.images` (base64 strings) or Gemini's `inlineData` parts. Image bytes are not persisted to history.
+When an incoming message has attachments (`lib/files.js`):
+
+- **Images (`extractMessageImages`):** fetches supported images (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, up to 10 MiB) via `url_private` with the bot token, base64-encodes them, and attaches `images: [{ mimeType, data }]` on the canonical user turn. Adapters translate to Ollama's `message.images` (base64 strings) or Gemini's `inlineData` parts. Image bytes are not persisted to history.
+- **Text, code, config, and log files (`extractMessageTextFiles`):** fetches supported UTF-8 text attachments (matching `text/*`, structured `application/*` MIME types, or common code/config/log extensions and Slack filetypes) with strict per-file/total byte and character caps plus request timeouts. Binary, non-UTF-8, unsupported, and oversized files are skipped with structured warning logs. Extracted file contents are appended with filename headers to the current user prompt only and are never persisted into `convoStore`.
 
 ## Reactions UX
 
@@ -152,6 +157,7 @@ While Data is thinking, the bot adds a `:brain:` reaction to the user's message 
 ## Thread-aware replies
 
 - **Channels (`@Data`) and group DMs (`mpim`):** Reply in-thread — if the message is inside an existing thread, continue that thread; otherwise start a new thread rooted at the message.
+- **Multi-user thread context (`lib/thread.js`):** When `@Data` is mentioned inside an existing channel or MPIM thread (`message.thread_ts`), `resolveThreadTurn` fetches bounded recent thread messages via `conversations.replies` (up to 50 messages / 8000 chars, excluding the trigger and any later simultaneous messages), resolves participant names via cached `users.info` lookups, and injects them as shared conversational context with `bypassHistory: true` so multiple users can brainstorm with Data together without polluting anyone's personal `convoStore`. Top-level mentions and 1:1 DMs preserve existing `convoStore` behavior.
 - **1:1 DMs (`im`):** Top-level DMs stay flat (even when `@Data` is mentioned). If the user explicitly replies inside a DM thread (`message.thread_ts` is set), Data stays in that thread.
 
 ## Streaming replies

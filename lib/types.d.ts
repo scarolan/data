@@ -6,6 +6,13 @@ export interface ImageAttachment {
   data: string;
 }
 
+export interface TextFileAttachment {
+  name: string;
+  mimeType: string;
+  content: string;
+  truncated?: boolean;
+}
+
 export type ChatRole = 'system' | 'user' | 'assistant';
 
 export interface ChatMessage {
@@ -98,7 +105,11 @@ export interface GeminiClientLike {
 
 export interface SlackFile {
   id?: string;
+  name?: string;
+  title?: string;
   mimetype?: string;
+  filetype?: string;
+  size?: number;
   url_private?: string;
 }
 
@@ -115,6 +126,7 @@ export interface IncomingSlackMessage {
   edited?: unknown;
   files?: SlackFile[];
   images?: ImageAttachment[];
+  textFiles?: TextFileAttachment[];
 }
 
 export interface SlackStreamer {
@@ -154,8 +166,20 @@ export interface SlackThreadMessage {
   ts?: string;
   user?: string;
   bot_id?: string;
+  username?: string;
+  bot_profile?: {
+    name?: string;
+  };
   subtype?: string;
   text?: string;
+}
+
+export interface ThreadContext {
+  transcript: string;
+  truncated: boolean;
+  messageCount: number;
+  speakerName: string;
+  resolveText: (text: string) => Promise<string>;
 }
 
 export interface SlackChatClient {

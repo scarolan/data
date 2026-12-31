@@ -462,6 +462,31 @@ test('handleMessage accepts images with empty text', async () => {
   assert.strictEqual(reply.text, 'A cat.');
 });
 
+test('handleMessage accepts file-only promptText with empty text and persists only filename metadata', async () => {
+  const chat = makeFakeChat({ reply: 'Looks valid.' });
+  const convoStore = makeFakeConvoStore();
+  const textFiles = [
+    { name: 'config.yaml', mimeType: 'application/x-yaml', content: 'port: 3000' },
+  ];
+
+  const reply = await handleMessage(
+    { text: '', user: 'U1', textFiles },
+    {
+      chat,
+      convoStore,
+      promptText: '--- Attached file: config.yaml ---\n```\nport: 3000\n```',
+    }
+  );
+
+  assert.strictEqual(reply.text, 'Looks valid.');
+  assert.match(chat.calls[0].messages[0].content, /port: 3000/);
+  const stored = await convoStore.get('convo:U1');
+  assert.deepStrictEqual(stored, [
+    { role: 'user', content: '[Attached file: config.yaml]' },
+    { role: 'assistant', content: 'Looks valid.' },
+  ]);
+});
+
 test('handleMessage still rejects truly empty (no text, no images) input', async () => {
   const chat = makeFakeChat();
   const reply = await handleMessage(

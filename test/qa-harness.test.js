@@ -85,6 +85,11 @@ test('createLocalQaSession executeLine handles all interactive commands', async 
   const thread = await session.executeLine('thread');
   assert.ok(thread.events.some((e) => e.kind === 'stream' && e.text?.includes('Redis')));
 
+  const threadChat = await session.executeLine('thread what do you think about the TTL?');
+  assert.ok(
+    threadChat.events.some((e) => e.kind === 'stream' && e.text?.includes('Alice and Bob on Redis'))
+  );
+
   const img = await session.executeLine('/image Enterprise');
   assert.ok(img.events.some((e) => e.kind === 'ephemeral'));
   assert.ok(img.events.some((e) => e.kind === 'file_upload' && e.filename === 'gemini-image.png'));

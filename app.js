@@ -14,6 +14,7 @@ dotenv.config({ quiet: true });
 
 import { buildDeps, validateRequiredEnv } from './lib/deps.js';
 import { handleMessage, clearHistory } from './lib/chat.js';
+import { extractMessageImages, extractMessageTextFiles } from './lib/files.js';
 import { startHealthServer } from './lib/health.js';
 import {
   HOME_ACTION_CLEAR_MEMORY,
@@ -30,6 +31,7 @@ import { CircuitBreaker } from './lib/resilience.js';
 import { handleStatusCommand, handleStatusMention, isStatusRequest } from './lib/status.js';
 import { makeFlatStreamSink, makeStreamSink } from './lib/stream-sink.js';
 import { summarizeThread } from './lib/summarize.js';
+import { resolveThreadTurn } from './lib/thread.js';
 import { withTraceContext } from './lib/trace.js';
 import {
   createMemoryTriviaStore,
@@ -77,7 +79,6 @@ import {
 /** @typedef {import('./lib/types.js').BlockActionArgs} BlockActionArgs */
 /** @typedef {import('./lib/types.js').CommandHandlerArgs} CommandHandlerArgs */
 /** @typedef {import('./lib/types.js').HandledReply} HandledReply */
-/** @typedef {import('./lib/types.js').ImageAttachment} ImageAttachment */
 /** @typedef {import('./lib/types.js').IncomingSlackMessage} IncomingSlackMessage */
 /** @typedef {import('./lib/types.js').MessageHandlerArgs} MessageHandlerArgs */
 /** @typedef {import('./lib/types.js').SayFn} SayFn */
@@ -100,8 +101,6 @@ const THINKING_REACTION = 'brain';
 const STREAM_BUFFER_SIZE = 64;
 
 const MAX_USER_ERROR_LENGTH = 200;
-const IMAGE_FETCH_TIMEOUT_MS = 15_000;
-const MAX_VISION_IMAGE_BYTES = 10 * 1024 * 1024;
 const DEFAULT_RETRY_OPTIONS = { maxRetries: 2, baseDelayMs: 250 };
 
 /**
@@ -166,90 +165,44 @@ async function removeThinkingReaction(app, channel, ts) {
   }
 }
 
-const VISION_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-
-// Pull any image attachments off a Slack message, fetch them with the bot
-// token, return `[{ mimeType, data: base64 }]` for the chat layer. Anything
-// non-image or that fails to fetch is logged and skipped.
-/**
- * @param {IncomingSlackMessage} message
- * @param {string | undefined} botToken
- * @returns {Promise<ImageAttachment[]>}
- */
-async function extractMessageImages(message, botToken) {
-  if (!message.files?.length) return [];
-  const allFiles = message.files;
-  const imageFiles = allFiles.filter(
-    (f) => typeof f.mimetype === 'string' && VISION_MIME_TYPES.includes(f.mimetype)
-  );
-  if (allFiles.length && !imageFiles.length) {
-    logger.info(
-      { attachmentCount: allFiles.length, mimeTypes: allFiles.map((f) => f.mimetype) },
-      'Message attachments contain no supported image types'
-    );
-  }
-  /** @type {ImageAttachment[]} */
-  const out = [];
-  for (const file of imageFiles) {
-    if (!file.url_private || !file.mimetype) continue;
-    try {
-      const res = await fetch(file.url_private, {
-        headers: { Authorization: `Bearer ${botToken}` },
-        signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS),
-      });
-      if (!res.ok) {
-        logger.warn(
-          { fileId: file.id, status: res.status },
-          'Slack file fetch returned non-OK HTTP status'
-        );
-        continue;
-      }
-      const contentLength = Number(res.headers?.get?.('content-length'));
-      if (Number.isFinite(contentLength) && contentLength > MAX_VISION_IMAGE_BYTES) {
-        logger.warn(
-          { fileId: file.id, contentLength, maxBytes: MAX_VISION_IMAGE_BYTES },
-          'Skipping oversized Slack image attachment'
-        );
-        continue;
-      }
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length > MAX_VISION_IMAGE_BYTES) {
-        logger.warn(
-          { fileId: file.id, bytes: buf.length, maxBytes: MAX_VISION_IMAGE_BYTES },
-          'Skipping oversized Slack image attachment'
-        );
-        continue;
-      }
-      out.push({ mimeType: file.mimetype, data: buf.toString('base64') });
-      const sizeKB = (buf.length / 1024).toFixed(1);
-      logger.info(
-        { fileId: file.id, mimeType: file.mimetype, sizeKB },
-        `Vision: extracted ${file.mimetype} (${sizeKB}KB) from Slack file ${file.id}`
-      );
-    } catch (err) {
-      logger.warn({ err, fileId: file.id }, 'Slack file fetch failed');
-    }
-  }
-  return out;
-}
-
 // Shared chat-turn pipeline for both the DM handler and the @-mention handler.
 // Runs the common pre-flight guards (empty message, edits, image-request nudge)
-// then the react → extract-images → handleMessage → reply sequence. Callers
+// then the react → extract-attachments → handleMessage → reply sequence. Callers
 // inject `say` (flat for top-level 1:1 DMs, in-thread for threads/MPIMs/channels),
 // an optional `streamSink` or `streamFactory`, and the error-log label.
+/**
+ * @param {string} text
+ * @returns {{ promptText?: string, bypassHistory: boolean }}
+ */
+function buildSpecialTurnPrompt(text) {
+  if (isPoemRequest(text)) return { promptText: buildPoemPrompt(text), bypassHistory: true };
+  if (isOddsRequest(text)) return { promptText: buildOddsPrompt(text), bypassHistory: false };
+  return { bypassHistory: false };
+}
+
 /**
  * @param {{
  *   message: IncomingSlackMessage,
  *   say: SayFn,
- *   deps: Pick<AppDeps, 'app' | 'chat' | 'convoStore' | 'botToken'>,
+ *   deps: Pick<AppDeps, 'app' | 'chat' | 'convoStore' | 'botToken'> & { botName?: string },
  *   errorLabel: string,
  *   streamFactory?: StreamFactory | null,
  *   streamSink?: StreamSink | null,
+ *   client?: SlackSummaryClient,
+ *   context?: SlackContext,
  * }} params
  * @returns {Promise<void>}
  */
-export async function runChatTurn({ message, say, deps, errorLabel, streamFactory, streamSink }) {
+export async function runChatTurn({
+  message,
+  say,
+  deps,
+  errorLabel,
+  streamFactory,
+  streamSink,
+  client,
+  context,
+}) {
   const { app, chat, convoStore, botToken } = deps;
 
   const hasText = message.text && message.text.trim() !== '';
@@ -264,18 +217,22 @@ export async function runChatTurn({ message, say, deps, errorLabel, streamFactor
 
   const reacted = await addThinkingReaction(app, message.channel, message.ts);
   try {
-    const images = await extractMessageImages(message, botToken);
+    const [images, textFiles] = await Promise.all([
+      extractMessageImages(message, botToken),
+      extractMessageTextFiles(message, botToken),
+    ]);
     const sink = streamSink || (streamFactory ? makeStreamSink(streamFactory) : null);
-    let promptText;
-    let bypassHistory = false;
-    if (message.text && isPoemRequest(message.text)) {
-      promptText = buildPoemPrompt(message.text);
-      bypassHistory = true;
-    } else if (message.text && isOddsRequest(message.text)) {
-      promptText = buildOddsPrompt(message.text);
-    }
+    const { promptText, bypassHistory } = await resolveThreadTurn({
+      message,
+      images,
+      textFiles,
+      client,
+      context,
+      botName: deps.botName,
+      buildSpecialPrompt: buildSpecialTurnPrompt,
+    });
     const result = await handleMessage(
-      { ...message, images },
+      { ...message, images, ...(textFiles.length ? { textFiles } : {}) },
       {
         chat,
         convoStore,
@@ -636,6 +593,8 @@ export function registerHandlers(deps) {
           message,
           say: replySay,
           deps,
+          client,
+          context,
           errorLabel: `Error in ${channelType} message processing:`,
           ...(threadTs
             ? {
@@ -716,6 +675,8 @@ export function registerHandlers(deps) {
           message,
           say: replySay,
           deps,
+          client,
+          context,
           errorLabel: 'Error in direct mention processing:',
           ...(isTopLevelDm
             ? {
