@@ -870,9 +870,9 @@ export function registerHandlers(deps) {
   );
 
   app.command(
-    '/status',
+    '/diag',
     traced(
-      'command:/status',
+      'command:/diag',
       /** @param {CommandHandlerArgs} args */
       async ({ command, ack, respond }) => {
         await handleStatusCommand({ command, ack, respond, deps });

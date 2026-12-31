@@ -64,6 +64,7 @@ test('isStatusRequest matches standalone status/diagnostics mentions without hij
   assert.ok(isStatusRequest('<@B1> status?'));
   assert.ok(isStatusRequest('<@B1> status report'));
   assert.ok(isStatusRequest('<@B1> system status.'));
+  assert.ok(isStatusRequest('<@B1> diag'));
   assert.ok(isStatusRequest('<@B1> diagnostics'));
   assert.ok(isStatusRequest('  status  '));
 

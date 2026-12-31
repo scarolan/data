@@ -16,7 +16,7 @@ features:
     - command: /forget
       description: Erase your conversation history with Data
       should_escape: false
-    - command: /status
+    - command: /diag
       description: Show Data's runtime status and diagnostics
       should_escape: false
     - command: /trivia

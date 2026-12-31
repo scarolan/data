@@ -747,9 +747,9 @@ test('registerHandlers registers message, mention, slash command, event and acti
   assert.strictEqual(typeof app.handlers.message, 'function');
   assert.strictEqual(typeof app.handlers.mention, 'function');
   assert.deepStrictEqual(Object.keys(app.handlers.commands).sort(), [
+    '/diag',
     '/forget',
     '/image',
-    '/status',
     '/trivia',
   ]);
   assert.deepStrictEqual(Object.keys(app.handlers.events).sort(), ['app_home_opened']);
@@ -1558,7 +1558,7 @@ test('/forget reports store failures, and survives respond failing too', async (
   await assert.doesNotReject(app.handlers.commands['/forget'](both.args));
 });
 
-// --- /status and @Data status -----------------------------------------------
+// --- /diag and @Data status -------------------------------------------------
 
 test('@Data status replies in-thread with diagnostics and bypasses the LLM', async () => {
   const convoStore = makeFakeConvoStore();
@@ -1594,7 +1594,7 @@ test('@Data status replies in-thread with diagnostics and bypasses the LLM', asy
   assert.match(reply.text || '', /TTL: 12 hours/);
 });
 
-test('/status replies ephemerally and reports degraded Redis without throwing', async () => {
+test('/diag replies ephemerally and reports degraded Redis without throwing', async () => {
   const failingStore = makeFakeConvoStore();
   failingStore.get = async () => {
     throw new Error('ECONNREFUSED redis://user:topsecret@redis:6379');
@@ -1605,7 +1605,7 @@ test('/status replies ephemerally and reports degraded Redis without throwing', 
     botToken: 'xoxb-never-expose-me',
   });
   const cmd = makeCommandArgs({});
-  await app.handlers.commands['/status'](cmd.args);
+  await app.handlers.commands['/diag'](cmd.args);
 
   assert.strictEqual(cmd.acked, 1);
   assert.strictEqual(cmd.responses.length, 1);

@@ -134,11 +134,11 @@ Slash command examples:
 
 ```text
 /image An image of Lt. Commander Data and his cat
-/status
+/diag
 /trivia deep-cuts
 ```
 
-You can also run `@Data status` in a channel or DM (or `/status` for an ephemeral report) to inspect active chat backend/model, streaming status, memory turn count and TTL, process uptime, and Redis health.
+You can also run `@Data status` (or `@Data diag`) in a channel or DM, or `/diag` for an ephemeral report, to inspect active chat backend/model, streaming status, memory turn count and TTL, process uptime, and Redis health.
 
 You can also start a trivia round or check the channel leaderboard with `@Data trivia` or `@Data trivia scores` (categories: `trek`, `deep-cuts`, `scifi`, `tech`, or `mix`).
 

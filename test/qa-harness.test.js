@@ -89,7 +89,7 @@ test('createLocalQaSession executeLine handles all interactive commands', async 
   assert.ok(img.events.some((e) => e.kind === 'ephemeral'));
   assert.ok(img.events.some((e) => e.kind === 'file_upload' && e.filename === 'gemini-image.png'));
 
-  const statusCmd = await session.executeLine('/status');
+  const statusCmd = await session.executeLine('/diag');
   assert.ok(
     statusCmd.events.some(
       (e) => e.kind === 'ephemeral' && e.text?.includes('Positronic diagnostics nominal')
