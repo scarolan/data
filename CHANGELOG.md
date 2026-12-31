@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.8.1](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.8.0...data-bolt-js-slack-chatbot-v2.8.1) (2026-12-31)
+
+
+### Documentation
+
+* replace README hero image with Gemini-generated Data and Spot ([16a8830](https://github.com/scarolan/data/commit/16a8830fbf7d61955f0c71819aeb439ea36048c2))
+
 ## [2.8.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.7.0...data-bolt-js-slack-chatbot-v2.8.0) (2026-12-31)
 
 
