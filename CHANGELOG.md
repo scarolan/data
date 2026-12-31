@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.9.0](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.8.1...data-bolt-js-slack-chatbot-v2.9.0) (2026-12-31)
+
+
+### Features
+
+* support text/code/log file attachments and multi-user thread context ([e00131b](https://github.com/scarolan/data/commit/e00131ba07f99a7edb7b347b756bb9e2e4d0acc0)), closes [#66](https://github.com/scarolan/data/issues/66)
+
 ## [2.8.1](https://github.com/scarolan/data/compare/data-bolt-js-slack-chatbot-v2.8.0...data-bolt-js-slack-chatbot-v2.8.1) (2026-12-31)
 
 
